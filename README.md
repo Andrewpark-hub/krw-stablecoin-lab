@@ -57,7 +57,7 @@
 
 ### 그리고 아직 못 고친 것
 
-- 감사인이 은행 잔고를 거짓으로 올리면 코드로는 알 수 없다 (`test_Limit_AuditorCanLie`). 발행사 혼자 거짓말하던 걸 두 곳이 짜야 가능하게 바꾼 것까지다.
+- 감사인이 은행 잔고를 거짓으로 올리면 코드로는 알 수 없다 (`test_Limit_AuditorCanLie`). 발행사 혼자 거짓말하던 걸 두 곳이 짜야 가능하게 바꾼 것까지다. 5단계부터는 하루 한도 때문에 그렇게 찍어도 하루 1억 원까지다.
 - 상환하면 은행에서 원화가 빠져나가는데, 감사인이 새로 올리기 전까지 `reserve` 는 예전 숫자 그대로다. 그 사이 발행사가 빠진 만큼 다시 찍을 수 있다 (`test_Limit_ReserveNotUpdatedAfterRedeem`). 보고를 하루만 믿게 해서 그 기간을 하루로 줄인 정도다.
 - `RedeemRequested` 는 신청 기록일 뿐이다. 발행사가 실제로 원화를 보냈는지는 체인에서 알 수 없다.
 - 발행사 키 하나가 털리면 준비금 안에서는 마음대로 찍을 수 있다. 6단계에서 멀티시그로 바꾼다.
@@ -103,6 +103,30 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
 
 - 체인은 법원 명령이나 수사기관 요청이 있었는지 모른다. 발행사가 그냥 alice 를 동결하고 7일 기다리면 지울 수 있다 (`test_Limit_IssuerCanFreezeAnyone`). 바로 지우던 걸 "동결 기록을 남기고 7일 기다려야" 지울 수 있게 늦춘 것까지다. 동결 사유를 공개하지 않고 증명하는 방법과 동결 제안이 미리 새는 문제는 [stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 에서 따로 다뤘다.
 - 태우면 발행량은 줄지만 은행 원화는 그대로라, 발행사가 그만큼 새로 찍을 수 있다 (`test_Limit_DestroyedWonCanBeReissued`). 그 원화를 피해자한테 돌려줄지는 체인 밖 절차라 코드에는 없다.
+
+## 프로젝트 핵심 요소 (5단계)
+
+4단계까지는 발행사 키 하나만 털리면 준비금 안에서 한 번에 다 찍을 수 있었고, 사고가 나도 전체를 멈출 방법이 없었다. K-Gold 레포([kgold-reserve-breaker-lab](https://github.com/Andrewpark-hub/kgold-reserve-breaker-lab))의 서킷브레이커를 가져와서 피해 크기를 묶는 단계다.
+
+1. **하루 발행 한도 1억 원**
+   - `issue` 할 때 그날 찍은 양(`issuedToday`)에 이번 양을 더해서 `DAILY_ISSUE_LIMIT = 100_000_000` 을 넘으면 `DAILY_LIMIT` 로 막는다. 준비금이 10억 원 있어도 하루엔 1억 원까지다 (`test_Fix_DailyLimitBlocksOverIssue`).
+   - 날짜는 `block.timestamp / 1 days` 로 센다. 날이 바뀌면 0부터 다시 센다 (`test_Fix_LimitResetsNextDay`).
+   - 실패한 발행은 오늘 쓴 양에 안 더해진다 (`test_Issue_FailedIssueDoesNotCount`).
+
+2. **한도는 함수가 아니라 상수**
+   - 처음엔 나중에 바꿀 수 있게 발행사가 `setDailyLimit` 으로 정하게 했다 (`test/naive/NaiveLimitKRWS.sol`). 그런데 한도는 발행사 키가 털렸을 때를 대비한 건데, 키를 훔친 사람도 체인에서는 발행사라서 한도부터 올리고 10억 원을 찍었다 (`test_Exploit_ThiefRaisesLimit`).
+   - 고친 버전은 `constant` 로 박아 뒀다. 바꾸려면 새로 배포해야 한다. 6단계 멀티시그가 들어오면 여러 명이 서명해야 바꿀 수 있게 다시 볼 생각이다.
+
+3. **긴급 정지는 둘 다, 다시 켜기는 감사인만**
+   - `pause()` 는 발행사나 감사인 누구든 부를 수 있고, 켜지면 `_update` 맨 앞에서 발행, 전송, 상환이 전부 `PAUSED` 로 멈춘다 (`test_Fix_PauseStopsEverything`). 둘 말고 다른 주소는 `NOT_ALLOWED` 다 (`test_Fix_OthersCannotPause`).
+   - `unpause()` 는 감사인만 된다. 발행사 키를 훔친 사람이 정지를 바로 풀지 못하게 하려는 것이다 (`test_Fix_IssuerCannotUnpause`).
+   - 이미 멈췄는데 또 멈추거나, 안 멈췄는데 풀면 `ALREADY_PAUSED`, `NOT_PAUSED` 로 막는다 (`test_Pause_TwiceReverts`).
+
+### 그리고 아직 못 고친 것 (5단계)
+
+- "24시간에 1억" 이 아니라 "날짜마다 1억" 이라서, UTC 23시 59분 59초에 1억, 1초 뒤 0시에 또 1억을 찍을 수 있다. 2초 사이에 2억 원이 나간다 (`test_Limit_TwiceAroundMidnight`). 지난 24시간을 계속 세려면 발행 기록을 쌓아 둬야 해서 이번엔 단순한 쪽을 골랐다.
+- 감사인이 멈추고 안 풀면 아무도 못 푼다 (`test_Limit_AuditorCanHaltForever`). 발행사를 막으려고 감사인한테 힘을 몰아준 대가다. 이것도 6단계 멀티시그에서 다시 본다.
+- 4단계 `destroyFrozenFunds` 는 `super._update` 로 검사를 건너뛰어서 정지 중에도 태울 수 있다. 돈이 새로 나가는 건 아니라 그대로 뒀다.
 
 ## 시스템 아키텍처 & 라이프사이클 흐름
 
@@ -193,6 +217,27 @@ sequenceDiagram
     K->>K: mallory 잔고 10,000 태움
 ```
 
+5단계에서는 발행 앞에 하루 한도를, 모든 이동 앞에 정지 스위치를 본다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor T as 키를 훔친 사람 (issuer 키)
+    actor U as 감사인 (auditor)
+    participant K as KRWS.sol
+
+    Note over T,K: 하루 한도 (test_Fix_DailyLimitBlocksOverIssue)
+    T->>K: issue(thief, 100000000)
+    K->>K: issuedToday 0 + 1억 <= 1억
+    T->>K: issue(thief, 1)
+    K-->>T: DAILY_LIMIT
+
+    Note over T,K: 긴급 정지 (test_Fix_IssuerCannotUnpause)
+    U->>K: pause()
+    T->>K: unpause()
+    K-->>T: ONLY_AUDITOR
+```
+
 ## 기술 스택
 
 | 구분 | 사용 기술 |
@@ -239,6 +284,15 @@ sequenceDiagram
 > **해결 방안**
 > `destroyFrozenFunds` 안에서만 `super._update(account, address(0), amount)` 로 OpenZeppelin 원래 `_update` 를 바로 불러서 동결, KYC 검사를 건너뛰었다. 덕분에 KYC가 취소된 주소도 같이 태울 수 있다. 4단계 검사 열다섯 군데(보내는 쪽, 받는 쪽 동결 검사, 세 함수의 `onlyOwner`, `ALREADY_FROZEN`, 두 군데 `NOT_FROZEN`, `frozenAt` 저장과 지우기, 동결 풀기, 7일 검사, `>=` 를 `>` 로, 이벤트 두 개)도 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
 
+> **문제 상황 (5단계)**
+> 하루 한도를 넣고 돌리니 새로 만든 테스트가 아니라 2단계의 `test_Limit_AuditorCanLie` 가 `DAILY_LIMIT` 로 실패했다.
+>
+> **원인 분석**
+> 이 테스트는 감사인이 1조 원이 있다고 거짓말하면 발행사가 1조 원을 한 번에 찍을 수 있다는 걸 보여 주던 테스트였다. 이제는 하루 1억 원을 넘으니 막히는 게 맞는 동작이다.
+>
+> **해결 방안**
+> 테스트를 지우지 않고 "1조 원은 `DAILY_LIMIT` 로 막히지만 1억 원은 여전히 거짓 준비금으로 찍힌다" 로 고쳤다. 한계가 없어진 게 아니라 크기가 줄어든 거라서 남겨 두는 게 맞다고 봤다. 5단계 검사 열여섯 군데(`PAUSED`, `pause` 권한과 그 안의 발행사, 감사인 각각, `ALREADY_PAUSED`, `NOT_PAUSED`, `ONLY_AUDITOR`, `paused` 켜기와 끄기, 이벤트 두 개, `DAILY_LIMIT`, `<=` 를 `<` 로, 오늘 쓴 양 더하기, 날 바뀌면 0, 날짜 저장)도 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
+
 ## 실행 가이드 (Quick Start)
 
 사전 조건: [Foundry](https://book.getfoundry.sh/getting-started/installation)
@@ -257,7 +311,7 @@ forge test -vv
 | 2 | 준비금 확인: 감사인이 올린 은행 잔고보다 많이 못 찍게 | ✅ 2026-11-14 |
 | 3 | KYC: 확인된 주소끼리만 주고받기 | ✅ 2026-11-22 |
 | 4 | 동결: 범죄 연루 주소 동결 ([stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 연결) | ✅ 2026-12-05 |
-| 5 | 하루 발행 한도와 긴급 정지 | |
+| 5 | 하루 발행 한도와 긴급 정지 | ✅ 2026-12-05 |
 | 6 | 발행 승인을 여러 명 서명으로 (멀티시그) | |
 | 7 | 준비금과 발행량을 보여주는 웹 화면 | |
 | 8 | Spring + web3j 백엔드 연결 | |
@@ -267,6 +321,7 @@ forge test -vv
 
 ## 업데이트 기록
 
+- **2026-12-05** 5단계. 하루 발행 한도(`DAILY_ISSUE_LIMIT`, 상수)와 `pause`, `unpause`, 처음 만든 버전 `NaiveLimitKRWS.sol`, 테스트 10개 추가. 2단계 `test_Limit_AuditorCanLie` 를 하루 1억 원 기준으로 고침. 전체 테스트 52개.
 - **2026-12-05** 4단계. `freeze`, `unfreeze`, `destroyFrozenFunds` 와 `_update` 의 동결 검사, 처음 만든 버전 `NaiveFreezeKRWS.sol`, 테스트 12개 추가. 3단계에서 묶이던 KYC 취소 주소의 돈도 동결 후 정리할 수 있게 됨. 전체 테스트 42개.
 - **2026-11-22** 3단계. `setKyc` 와 `_update` 의 KYC 검사, 처음 만든 버전 `NaiveKycKRWS.sol`, 테스트 10개 추가. 1, 2단계 테스트 `setUp` 에 KYC 세 줄 추가. 전체 테스트 30개.
 - **2026-11-14** 2단계. 감사인 보고(`reportReserve`)와 발행 조건 두 개, 처음 만든 버전 `NaiveReserveKRWS.sol`, 테스트 12개 추가. 1단계의 `test_Limit_IssueWithoutReserve` 는 고쳐서 `test_Fix_IssueWithoutReserveReverts` 로 옮김. 전체 테스트 20개.
@@ -277,17 +332,19 @@ forge test -vv
 ```
 krw-stablecoin-lab/
 ├── src/
-│   └── KRWS.sol                 # 원화 스테이블코인 (4단계까지)
+│   └── KRWS.sol                 # 원화 스테이블코인 (5단계까지)
 ├── test/
 │   ├── 01_IssueRedeem.t.sol     # 발행, 상환 테스트 8개
 │   ├── 02_Reserve.t.sol         # 준비금 테스트 12개
 │   ├── 03_Kyc.t.sol             # KYC 테스트 10개
 │   ├── 04_Freeze.t.sol          # 동결 테스트 12개
+│   ├── 05_LimitPause.t.sol      # 하루 한도, 긴급 정지 테스트 10개
 │   └── naive/
 │       ├── NaiveKRWS.sol        # 1단계 처음 만든 버전 (발행사가 남의 잔고를 지움)
 │       ├── NaiveReserveKRWS.sol # 2단계 처음 만든 버전 (발행사가 준비금을 직접 올림)
 │       ├── NaiveKycKRWS.sol     # 3단계 처음 만든 버전 (발행할 때만 KYC를 봄)
-│       └── NaiveFreezeKRWS.sol  # 4단계 처음 만든 버전 (동결 안 된 지갑도 바로 지움)
+│       ├── NaiveFreezeKRWS.sol  # 4단계 처음 만든 버전 (동결 안 된 지갑도 바로 지움)
+│       └── NaiveLimitKRWS.sol   # 5단계 처음 만든 버전 (발행사가 한도를 바꿈)
 └── foundry.toml
 ```
 
