@@ -4,17 +4,19 @@ pragma solidity 0.8.31;
 import {ERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/ERC20.sol";
 import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 
-/// @title KRWS - 원화 스테이블코인 실습 (4단계: 동결)
+/// @title KRWS - 원화 스테이블코인 실습 (5단계: 하루 발행 한도와 긴급 정지)
 /// @notice 1 KRWS = 1원. 발행사(owner)만 새로 찍을 수 있고,
 ///         상환은 보유자가 자기 토큰을 직접 태우면서 신청한다.
 ///         발행은 감사인이 올린 은행 잔고(준비금)를 넘을 수 없다.
 ///         KYC 확인된 주소끼리만 받고 보내고 상환할 수 있다.
 ///         발행사가 동결한 주소는 아무것도 못 하고, 동결하고 7일이 지나면 그 잔고를 태울 수 있다.
+///         하루에 1억 원까지만 찍을 수 있고, 사고가 나면 발행사나 감사인이 전체를 멈출 수 있다.
 /// @dev 고친 것: 발행사가 남의 잔고를 마음대로 지우지 못한다 (1단계, test/naive/NaiveKRWS.sol 반례)
 ///      고친 것: 준비금보다 많이 못 찍고, 준비금은 발행사가 아니라 감사인이 올린다 (2단계, test/naive/NaiveReserveKRWS.sol 반례)
 ///      고친 것: 발행 때만이 아니라 모든 이동에서 KYC를 확인한다 (3단계, test/naive/NaiveKycKRWS.sol 반례)
 ///      고친 것: 묶인 돈은 동결한 주소만, 7일 기다린 뒤에만 태울 수 있다 (4단계, test/naive/NaiveFreezeKRWS.sol 반례)
-///      못 고친 것: 감사인이 거짓 숫자를 올리면 막을 수 없다
+///      고친 것: 하루 한도는 상수라 발행사 키를 훔쳐도 못 올리고, 정지는 감사인만 푼다 (5단계, test/naive/NaiveLimitKRWS.sol 반례)
+///      못 고친 것: 감사인이 거짓 숫자를 올리면 막을 수 없다 (하루 1억 원까지로 줄었을 뿐)
 ///      못 고친 것: 누구를 동결할지는 발행사 혼자 정한다
 contract KRWS is ERC20, Ownable {
     event Issued(address indexed to, uint256 amount);
@@ -24,6 +26,8 @@ contract KRWS is ERC20, Ownable {
     event Frozen(address indexed account);
     event Unfrozen(address indexed account);
     event FrozenFundsDestroyed(address indexed account, uint256 amount);
+    event Paused(address indexed by);
+    event Unpaused(address indexed by);
 
     // 상환 신청 번호. 발행사가 은행 송금 내역이랑 맞춰 볼 때 쓴다.
     uint256 public redeemCount;
@@ -47,6 +51,17 @@ contract KRWS is ERC20, Ownable {
 
     // 동결하고 이만큼 지나야 잔고를 태울 수 있다. 그 사이에 주인이 체인 밖에서 이의를 낼 수 있다.
     uint256 public constant DESTROY_WAIT = 7 days;
+
+    // 하루에 찍을 수 있는 최대량(원). 발행사 키가 털려도 하루 피해를 여기까지로 묶는다.
+    // 함수로 바꿀 수 있게 하면 키를 훔친 사람이 먼저 한도를 올려 버리니까 상수로 둔다.
+    uint256 public constant DAILY_ISSUE_LIMIT = 100_000_000;
+
+    // 오늘이 몇 번째 날인지(block.timestamp / 1 days)와 그날 찍은 양
+    uint256 public issuedDay;
+    uint256 public issuedToday;
+
+    // 긴급 정지. 켜져 있으면 발행, 전송, 상환이 전부 멈춘다.
+    bool public paused;
 
     constructor(address issuer, address auditor_) ERC20("KRW Stable", "KRWS") Ownable(issuer) {
         require(auditor_ != issuer, "AUDITOR_IS_ISSUER");
@@ -99,12 +114,36 @@ contract KRWS is ERC20, Ownable {
         emit FrozenFundsDestroyed(account, amount);
     }
 
+    // 사고가 나면 발행사나 감사인 누구든 바로 멈춘다
+    function pause() external {
+        require(msg.sender == owner() || msg.sender == auditor, "NOT_ALLOWED");
+        require(!paused, "ALREADY_PAUSED");
+        paused = true;
+        emit Paused(msg.sender);
+    }
+
+    // 다시 켜는 건 감사인만 한다. 발행사 키를 훔친 사람이 정지를 바로 풀지 못하게.
+    function unpause() external {
+        require(msg.sender == auditor, "ONLY_AUDITOR");
+        require(paused, "NOT_PAUSED");
+        paused = false;
+        emit Unpaused(msg.sender);
+    }
+
     // 고객이 은행에 원화를 입금하면 발행사가 그만큼 찍어서 보내준다
     function issue(address to, uint256 amount) external onlyOwner {
         require(amount > 0, "ZERO_AMOUNT");
         require(block.timestamp <= reserveUpdatedAt + REPORT_VALID_FOR, "RESERVE_REPORT_OLD");
         // 이미 나간 양까지 더해서 준비금을 넘으면 안 된다
         require(totalSupply() + amount <= reserve, "NOT_ENOUGH_RESERVE");
+        // 날이 바뀌었으면 오늘 찍은 양을 0부터 다시 센다
+        uint256 today = block.timestamp / 1 days;
+        if (today != issuedDay) {
+            issuedDay = today;
+            issuedToday = 0;
+        }
+        require(issuedToday + amount <= DAILY_ISSUE_LIMIT, "DAILY_LIMIT");
+        issuedToday += amount;
         _mint(to, amount);
         emit Issued(to, amount);
     }
@@ -121,6 +160,7 @@ contract KRWS is ERC20, Ownable {
     // 그래서 여기 한 군데서 보내는 쪽과 받는 쪽을 둘 다 확인한다.
     // 발행이면 from 이 0, 상환이면 to 가 0 이라 그쪽은 건너뛴다.
     function _update(address from, address to, uint256 value) internal override {
+        require(!paused, "PAUSED");
         require(!isFrozen[from] && !isFrozen[to], "FROZEN");
         if (from != address(0)) {
             require(isVerified[from], "NOT_VERIFIED");
