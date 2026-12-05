@@ -4,21 +4,26 @@ pragma solidity 0.8.31;
 import {ERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/ERC20.sol";
 import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 
-/// @title KRWS - 원화 스테이블코인 실습 (3단계: KYC)
+/// @title KRWS - 원화 스테이블코인 실습 (4단계: 동결)
 /// @notice 1 KRWS = 1원. 발행사(owner)만 새로 찍을 수 있고,
 ///         상환은 보유자가 자기 토큰을 직접 태우면서 신청한다.
 ///         발행은 감사인이 올린 은행 잔고(준비금)를 넘을 수 없다.
 ///         KYC 확인된 주소끼리만 받고 보내고 상환할 수 있다.
+///         발행사가 동결한 주소는 아무것도 못 하고, 동결하고 7일이 지나면 그 잔고를 태울 수 있다.
 /// @dev 고친 것: 발행사가 남의 잔고를 마음대로 지우지 못한다 (1단계, test/naive/NaiveKRWS.sol 반례)
 ///      고친 것: 준비금보다 많이 못 찍고, 준비금은 발행사가 아니라 감사인이 올린다 (2단계, test/naive/NaiveReserveKRWS.sol 반례)
 ///      고친 것: 발행 때만이 아니라 모든 이동에서 KYC를 확인한다 (3단계, test/naive/NaiveKycKRWS.sol 반례)
+///      고친 것: 묶인 돈은 동결한 주소만, 7일 기다린 뒤에만 태울 수 있다 (4단계, test/naive/NaiveFreezeKRWS.sol 반례)
 ///      못 고친 것: 감사인이 거짓 숫자를 올리면 막을 수 없다
-///      못 고친 것: KYC가 취소된 주소의 잔고는 보낼 수도 상환할 수도 없이 묶인다
+///      못 고친 것: 누구를 동결할지는 발행사 혼자 정한다
 contract KRWS is ERC20, Ownable {
     event Issued(address indexed to, uint256 amount);
     event RedeemRequested(uint256 indexed requestId, address indexed holder, uint256 amount);
     event ReserveReported(uint256 amount, uint256 reportedAt);
     event KycUpdated(address indexed account, bool verified);
+    event Frozen(address indexed account);
+    event Unfrozen(address indexed account);
+    event FrozenFundsDestroyed(address indexed account, uint256 amount);
 
     // 상환 신청 번호. 발행사가 은행 송금 내역이랑 맞춰 볼 때 쓴다.
     uint256 public redeemCount;
@@ -35,6 +40,13 @@ contract KRWS is ERC20, Ownable {
 
     // 발행사가 신분 확인(KYC)을 끝낸 주소. 은행이 계좌 만들 때 하는 고객 확인을 체인 밖에서 하고 결과만 올린다.
     mapping(address => bool) public isVerified;
+
+    // 수사기관 요청이나 법원 명령으로 발행사가 막은 주소와 막은 시각
+    mapping(address => bool) public isFrozen;
+    mapping(address => uint256) public frozenAt;
+
+    // 동결하고 이만큼 지나야 잔고를 태울 수 있다. 그 사이에 주인이 체인 밖에서 이의를 낼 수 있다.
+    uint256 public constant DESTROY_WAIT = 7 days;
 
     constructor(address issuer, address auditor_) ERC20("KRW Stable", "KRWS") Ownable(issuer) {
         require(auditor_ != issuer, "AUDITOR_IS_ISSUER");
@@ -60,6 +72,33 @@ contract KRWS is ERC20, Ownable {
         emit KycUpdated(account, verified);
     }
 
+    // 발행사가 주소를 동결한다. 동결된 주소는 보내기, 받기, 상환이 다 막힌다.
+    function freeze(address account) external onlyOwner {
+        require(!isFrozen[account], "ALREADY_FROZEN");
+        isFrozen[account] = true;
+        frozenAt[account] = block.timestamp;
+        emit Frozen(account);
+    }
+
+    function unfreeze(address account) external onlyOwner {
+        require(isFrozen[account], "NOT_FROZEN");
+        isFrozen[account] = false;
+        frozenAt[account] = 0;
+        emit Unfrozen(account);
+    }
+
+    // 동결하고 7일이 지난 주소의 잔고를 태운다.
+    // 동결 안 된 주소는 못 태우니까 1단계처럼 아무 지갑이나 지울 수는 없다.
+    function destroyFrozenFunds(address account) external onlyOwner {
+        require(isFrozen[account], "NOT_FROZEN");
+        require(block.timestamp >= frozenAt[account] + DESTROY_WAIT, "WAIT_NOT_OVER");
+        uint256 amount = balanceOf(account);
+        // _burn 을 쓰면 아래 _update 의 동결 검사에 걸려서 FROZEN 으로 실패한다.
+        // 여기서는 검사를 건너뛰고 OpenZeppelin 원래 _update 를 바로 불러서 태운다. KYC가 취소된 주소도 같이 태울 수 있다.
+        super._update(account, address(0), amount);
+        emit FrozenFundsDestroyed(account, amount);
+    }
+
     // 고객이 은행에 원화를 입금하면 발행사가 그만큼 찍어서 보내준다
     function issue(address to, uint256 amount) external onlyOwner {
         require(amount > 0, "ZERO_AMOUNT");
@@ -82,6 +121,7 @@ contract KRWS is ERC20, Ownable {
     // 그래서 여기 한 군데서 보내는 쪽과 받는 쪽을 둘 다 확인한다.
     // 발행이면 from 이 0, 상환이면 to 가 0 이라 그쪽은 건너뛴다.
     function _update(address from, address to, uint256 value) internal override {
+        require(!isFrozen[from] && !isFrozen[to], "FROZEN");
         if (from != address(0)) {
             require(isVerified[from], "NOT_VERIFIED");
         }
