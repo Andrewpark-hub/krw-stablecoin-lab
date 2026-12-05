@@ -78,9 +78,31 @@
 
 ### 그리고 아직 못 고친 것 (3단계)
 
-- 확인이 취소된 주소의 토큰은 보낼 수도 상환할 수도 없이 그 지갑에 묶인다. 발행량에도 계속 잡힌다 (`test_Limit_RevokedTokensStuck`). 묶인 돈을 어떻게 처리할지는 4단계 동결에서 같이 정한다.
+- 확인이 취소된 주소의 토큰은 보낼 수도 상환할 수도 없이 그 지갑에 묶인다. 발행량에도 계속 잡힌다 (`test_Limit_RevokedTokensStuck`). 묶인 돈을 어떻게 처리할지는 4단계 동결에서 같이 정한다. → 4단계에서 동결하고 7일 뒤에 태우는 걸로 정리했다 (`test_Destroy_RevokedKycFunds`).
 - 발행사가 신분 확인 없이 아무 주소나 `true` 로 올려도 체인은 모른다 (`test_Limit_IssuerCanVerifyAnyone`). 2단계 감사인처럼 KYC도 다른 곳이 확인하게 할지는 아직 안 정했다.
 - `transferFrom` 은 보내는 쪽과 받는 쪽만 보고 버튼을 누른 사람(spender)은 안 본다. alice 가 approve 해 주면 KYC 없는 mallory 도 alice 돈을 bob 한테 옮길 수 있다 (`test_Limit_UnverifiedSpenderCanMove`). 9단계에서 Uniswap 라우터가 이 자리에 들어가니까 그때 다시 본다.
+
+## 프로젝트 핵심 요소 (4단계)
+
+USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소를 막는 동결 기능이 있다. 3단계에서 KYC가 취소된 주소의 돈이 묶이는 문제도 남아 있어서, 동결과 묶인 돈 정리를 같이 넣는 단계다.
+
+1. **동결된 주소는 보내기, 받기, 상환이 다 막힘**
+   - 발행사가 `freeze(주소)` 를 부르면 `isFrozen` 이 켜지고 그 시각을 `frozenAt` 에 남긴다.
+   - 3단계 KYC 검사와 같은 `_update` 맨 앞에서 보내는 쪽과 받는 쪽을 둘 다 본다. 그래서 `transfer`, 원화로 바꿔 빼 가는 `redeem` 이 전부 `FROZEN` 으로 막힌다 (`test_Fix_FrozenCannotSendReceiveRedeem`).
+   - 동결 전에 공범한테 approve 해 둬도 `transferFrom` 에서 보내는 쪽이 동결이라 못 빼 간다 (`test_Fix_FrozenCannotMoveByApprove`).
+   - 동결, 해제, 태우기는 발행사만 할 수 있다. 감사인도, 동결된 본인도 못 푼다 (`test_Fix_OnlyIssuerCanFreeze`).
+   - 잘못 동결했으면 `unfreeze` 로 풀고 다시 쓸 수 있다 (`test_Unfreeze_RestoresUse`). 이미 동결된 주소를 또 동결하면 기다리는 시간이 처음부터 다시 시작돼 버리니까 `ALREADY_FROZEN` 으로 막는다 (`test_Freeze_TwiceReverts`).
+
+2. **묶인 돈은 동결한 주소만, 7일 뒤에만 태움**
+   - 처음엔 발행사가 묶인 돈을 바로 태울 수 있게 `destroyFunds(주소)` 를 만들었다 (`test/naive/NaiveFreezeKRWS.sol`). 그런데 이 함수는 동결 여부를 안 봐서, 동결된 적 없는 alice 잔고도 바로 지워졌다. 1단계에서 막은 `burn(from)` 문제가 다시 생긴 것이다 (`test_Exploit_IssuerDestroysUnfrozenBalance`).
+   - 고친 버전 `destroyFrozenFunds` 는 동결 안 된 주소면 `NOT_FROZEN` 으로 막는다 (`test_Fix_CannotDestroyUnfrozen`).
+   - 동결하고 `DESTROY_WAIT = 7 days` 가 지나야 태울 수 있다. 1초라도 모자라면 `WAIT_NOT_OVER` 다 (`test_Fix_MustWaitBeforeDestroy`, `test_Destroy_AfterWait`). 그 사이에 주인이 체인 밖에서 이의를 낼 시간을 준다.
+   - 3단계에서 묶였던 KYC 취소 주소의 돈도 이제 동결하고 7일 뒤에 정리할 수 있다 (`test_Destroy_RevokedKycFunds`).
+
+### 그리고 아직 못 고친 것 (4단계)
+
+- 체인은 법원 명령이나 수사기관 요청이 있었는지 모른다. 발행사가 그냥 alice 를 동결하고 7일 기다리면 지울 수 있다 (`test_Limit_IssuerCanFreezeAnyone`). 바로 지우던 걸 "동결 기록을 남기고 7일 기다려야" 지울 수 있게 늦춘 것까지다. 동결 사유를 공개하지 않고 증명하는 방법과 동결 제안이 미리 새는 문제는 [stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 에서 따로 다뤘다.
+- 태우면 발행량은 줄지만 은행 원화는 그대로라, 발행사가 그만큼 새로 찍을 수 있다 (`test_Limit_DestroyedWonCanBeReissued`). 그 원화를 피해자한테 돌려줄지는 체인 밖 절차라 코드에는 없다.
 
 ## 시스템 아키텍처 & 라이프사이클 흐름
 
@@ -147,6 +169,30 @@ sequenceDiagram
     K-->>A: NOT_VERIFIED
 ```
 
+4단계에서는 동결하고 7일을 기다려야 태울 수 있다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor I as 발행사 (issuer)
+    actor M as mallory (범죄 자금 받은 주소)
+    actor X as 공범 (approve 받음)
+    participant K as KRWS.sol
+
+    Note over I,K: 동결 (test_Fix_FrozenCannotMoveByApprove)
+    I->>K: freeze(mallory)
+    K->>K: isFrozen = true, frozenAt = 지금
+    X->>K: transferFrom(mallory, 공범, 10000)
+    K-->>X: FROZEN
+
+    Note over I,K: 태우기 (test_Fix_MustWaitBeforeDestroy, test_Destroy_AfterWait)
+    I->>K: destroyFrozenFunds(mallory)
+    K-->>I: WAIT_NOT_OVER
+    Note over I,K: 7일 뒤
+    I->>K: destroyFrozenFunds(mallory)
+    K->>K: mallory 잔고 10,000 태움
+```
+
 ## 기술 스택
 
 | 구분 | 사용 기술 |
@@ -184,6 +230,15 @@ sequenceDiagram
 > **해결 방안**
 > `01`, `02` 의 `setUp` 에서 issuer, alice, bob 을 먼저 `setKyc` 해 두니 20개가 다시 통과했다. 3단계 검사 일곱 군데(보내는 쪽 검사, 받는 쪽 검사, 두 군데의 0 주소 건너뛰기, `setKyc` 의 `onlyOwner`, `verified` 값 저장, `KycUpdated` 이벤트)도 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
 
+> **문제 상황 (4단계)**
+> `destroyFrozenFunds` 를 처음엔 `_burn(account, amount)` 로 만들었는데, 동결하고 7일이 지나도 태우기 테스트 3개가 `FROZEN` 으로 실패했다.
+>
+> **원인 분석**
+> `_burn` 도 결국 `_update(account, 0, amount)` 를 지난다. 그런데 그 `_update` 맨 앞에 방금 넣은 동결 검사가 있어서, 동결된 주소에서 토큰이 나가는 걸 막고 있었다. 태우려는 주소는 언제나 동결된 주소라 이 함수는 한 번도 성공할 수 없었다.
+>
+> **해결 방안**
+> `destroyFrozenFunds` 안에서만 `super._update(account, address(0), amount)` 로 OpenZeppelin 원래 `_update` 를 바로 불러서 동결, KYC 검사를 건너뛰었다. 덕분에 KYC가 취소된 주소도 같이 태울 수 있다. 4단계 검사 열다섯 군데(보내는 쪽, 받는 쪽 동결 검사, 세 함수의 `onlyOwner`, `ALREADY_FROZEN`, 두 군데 `NOT_FROZEN`, `frozenAt` 저장과 지우기, 동결 풀기, 7일 검사, `>=` 를 `>` 로, 이벤트 두 개)도 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
+
 ## 실행 가이드 (Quick Start)
 
 사전 조건: [Foundry](https://book.getfoundry.sh/getting-started/installation)
@@ -201,7 +256,7 @@ forge test -vv
 | 1 | 발행사만 발행, 보유자가 직접 상환 | ✅ 2026-11-07 |
 | 2 | 준비금 확인: 감사인이 올린 은행 잔고보다 많이 못 찍게 | ✅ 2026-11-14 |
 | 3 | KYC: 확인된 주소끼리만 주고받기 | ✅ 2026-11-22 |
-| 4 | 동결: 범죄 연루 주소 동결 ([stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 연결) | |
+| 4 | 동결: 범죄 연루 주소 동결 ([stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 연결) | ✅ 2026-12-05 |
 | 5 | 하루 발행 한도와 긴급 정지 | |
 | 6 | 발행 승인을 여러 명 서명으로 (멀티시그) | |
 | 7 | 준비금과 발행량을 보여주는 웹 화면 | |
@@ -212,6 +267,7 @@ forge test -vv
 
 ## 업데이트 기록
 
+- **2026-12-05** 4단계. `freeze`, `unfreeze`, `destroyFrozenFunds` 와 `_update` 의 동결 검사, 처음 만든 버전 `NaiveFreezeKRWS.sol`, 테스트 12개 추가. 3단계에서 묶이던 KYC 취소 주소의 돈도 동결 후 정리할 수 있게 됨. 전체 테스트 42개.
 - **2026-11-22** 3단계. `setKyc` 와 `_update` 의 KYC 검사, 처음 만든 버전 `NaiveKycKRWS.sol`, 테스트 10개 추가. 1, 2단계 테스트 `setUp` 에 KYC 세 줄 추가. 전체 테스트 30개.
 - **2026-11-14** 2단계. 감사인 보고(`reportReserve`)와 발행 조건 두 개, 처음 만든 버전 `NaiveReserveKRWS.sol`, 테스트 12개 추가. 1단계의 `test_Limit_IssueWithoutReserve` 는 고쳐서 `test_Fix_IssueWithoutReserveReverts` 로 옮김. 전체 테스트 20개.
 - **2026-11-07** 1단계. `KRWS.sol`, 처음 만든 버전 `NaiveKRWS.sol`, 테스트 9개.
@@ -221,15 +277,17 @@ forge test -vv
 ```
 krw-stablecoin-lab/
 ├── src/
-│   └── KRWS.sol                 # 원화 스테이블코인 (3단계까지)
+│   └── KRWS.sol                 # 원화 스테이블코인 (4단계까지)
 ├── test/
 │   ├── 01_IssueRedeem.t.sol     # 발행, 상환 테스트 8개
 │   ├── 02_Reserve.t.sol         # 준비금 테스트 12개
 │   ├── 03_Kyc.t.sol             # KYC 테스트 10개
+│   ├── 04_Freeze.t.sol          # 동결 테스트 12개
 │   └── naive/
 │       ├── NaiveKRWS.sol        # 1단계 처음 만든 버전 (발행사가 남의 잔고를 지움)
 │       ├── NaiveReserveKRWS.sol # 2단계 처음 만든 버전 (발행사가 준비금을 직접 올림)
-│       └── NaiveKycKRWS.sol     # 3단계 처음 만든 버전 (발행할 때만 KYC를 봄)
+│       ├── NaiveKycKRWS.sol     # 3단계 처음 만든 버전 (발행할 때만 KYC를 봄)
+│       └── NaiveFreezeKRWS.sol  # 4단계 처음 만든 버전 (동결 안 된 지갑도 바로 지움)
 └── foundry.toml
 ```
 
