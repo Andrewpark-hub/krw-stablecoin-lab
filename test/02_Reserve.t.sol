@@ -162,10 +162,16 @@ contract ReserveTest is Test {
     function test_Limit_AuditorCanLie() public {
         // 감사인이 은행 잔고를 거짓으로 올리면 코드로는 알 수 없다
         _report(1_000_000_000_000);
+
+        // 5단계부터는 하루 한도(1억 원)에 걸려서 1조 원을 한 번에 찍지는 못한다
         vm.prank(issuer);
+        vm.expectRevert(bytes("DAILY_LIMIT"));
         krws.issue(issuer, 1_000_000_000_000);
 
-        assertEq(krws.totalSupply(), 1_000_000_000_000, "minted with lying auditor");
+        // 그래도 하루 1억 원까지는 거짓 준비금으로 찍힌다
+        vm.prank(issuer);
+        krws.issue(issuer, 100_000_000);
+        assertEq(krws.totalSupply(), 100_000_000, "minted with lying auditor");
     }
 
     function test_Limit_ReserveNotUpdatedAfterRedeem() public {
