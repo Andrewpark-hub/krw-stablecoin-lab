@@ -5,7 +5,7 @@
 ![OpenZeppelin](https://img.shields.io/badge/OpenZeppelin-5.1.0-4E5EE4)
 ![Network](https://img.shields.io/badge/Network-Testnet%20only-lightgrey)
 
-원화 스테이블코인을 발행사 입장에서 처음부터 만들어 보는 실습 레포입니다. **1 KRWS = 1원**으로 정하고, 발행과 상환부터 시작해서 준비금 확인, KYC, 동결, 발행 한도처럼 실제 발행사가 갖춰야 할 기능을 한 단계씩 붙여 나갈 계획입니다. 나중에는 직접 만들고 있는 체인 [KRES](https://github.com/Andrewpark-hub/kres) 위로 옮기는 것까지 해 볼 생각입니다.
+원화 스테이블코인을 발행사 입장에서 처음부터 만들어 보는 실습 레포입니다. **1 KRWS = 1원**으로 정하고, 발행과 상환부터 시작해서 준비금 확인, KYC, 동결, 발행 한도, 멀티시그처럼 실제 발행사가 갖춰야 할 기능을 한 단계씩 붙여 나갈 계획입니다. 나중에는 직접 만들고 있는 체인 [KRES](https://github.com/Andrewpark-hub/kres) 위로 옮기는 것까지 해 볼 생각입니다.
 
 > ⚠️ 테스트넷 학습용입니다. 실제 원화와 교환되지 않고, 메인넷에 배포하지 않습니다. 이미 있는 다른 원화 토큰(KRWT 등)과는 관련이 없습니다.
 
@@ -60,7 +60,7 @@
 - 감사인이 은행 잔고를 거짓으로 올리면 코드로는 알 수 없다 (`test_Limit_AuditorCanLie`). 발행사 혼자 거짓말하던 걸 두 곳이 짜야 가능하게 바꾼 것까지다. 5단계부터는 하루 한도 때문에 그렇게 찍어도 하루 1억 원까지다.
 - 상환하면 은행에서 원화가 빠져나가는데, 감사인이 새로 올리기 전까지 `reserve` 는 예전 숫자 그대로다. 그 사이 발행사가 빠진 만큼 다시 찍을 수 있다 (`test_Limit_ReserveNotUpdatedAfterRedeem`). 보고를 하루만 믿게 해서 그 기간을 하루로 줄인 정도다.
 - `RedeemRequested` 는 신청 기록일 뿐이다. 발행사가 실제로 원화를 보냈는지는 체인에서 알 수 없다.
-- 발행사 키 하나가 털리면 준비금 안에서는 마음대로 찍을 수 있다. 6단계에서 멀티시그로 바꾼다.
+- 발행사 키 하나가 털리면 준비금 안에서는 마음대로 찍을 수 있다. → 6단계에서 발행사를 3명 중 2명 멀티시그로 바꿔서 키 하나로는 못 찍는다 (`test_Fix_StolenKeyCannotCallDirectly`).
 
 ## 프로젝트 핵심 요소 (3단계)
 
@@ -101,7 +101,7 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
 
 ### 그리고 아직 못 고친 것 (4단계)
 
-- 체인은 법원 명령이나 수사기관 요청이 있었는지 모른다. 발행사가 그냥 alice 를 동결하고 7일 기다리면 지울 수 있다 (`test_Limit_IssuerCanFreezeAnyone`). 바로 지우던 걸 "동결 기록을 남기고 7일 기다려야" 지울 수 있게 늦춘 것까지다. 동결 사유를 공개하지 않고 증명하는 방법과 동결 제안이 미리 새는 문제는 [stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 에서 따로 다뤘다.
+- 체인은 법원 명령이나 수사기관 요청이 있었는지 모른다. 발행사가 그냥 alice 를 동결하고 7일 기다리면 지울 수 있다 (`test_Limit_IssuerCanFreezeAnyone`). 바로 지우던 걸 "동결 기록을 남기고 7일 기다려야" 지울 수 있게 늦춘 것까지다. 동결 사유를 공개하지 않고 증명하는 방법과 동결 제안이 미리 새는 문제는 [stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 에서 따로 다뤘다. → 6단계부터는 발행사 안에서도 두 명이 승인해야 동결된다 (`test_Fix_FreezeNeedsTwoSigners`).
 - 태우면 발행량은 줄지만 은행 원화는 그대로라, 발행사가 그만큼 새로 찍을 수 있다 (`test_Limit_DestroyedWonCanBeReissued`). 그 원화를 피해자한테 돌려줄지는 체인 밖 절차라 코드에는 없다.
 
 ## 프로젝트 핵심 요소 (5단계)
@@ -115,7 +115,7 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
 
 2. **한도는 함수가 아니라 상수**
    - 처음엔 나중에 바꿀 수 있게 발행사가 `setDailyLimit` 으로 정하게 했다 (`test/naive/NaiveLimitKRWS.sol`). 그런데 한도는 발행사 키가 털렸을 때를 대비한 건데, 키를 훔친 사람도 체인에서는 발행사라서 한도부터 올리고 10억 원을 찍었다 (`test_Exploit_ThiefRaisesLimit`).
-   - 고친 버전은 `constant` 로 박아 뒀다. 바꾸려면 새로 배포해야 한다. 6단계 멀티시그가 들어오면 여러 명이 서명해야 바꿀 수 있게 다시 볼 생각이다.
+   - 고친 버전은 `constant` 로 박아 뒀다. 바꾸려면 새로 배포해야 한다. 6단계에서 다시 봤는데 그대로 상수로 뒀다. 멀티시그로 바꾸게 해도 서명자 두 명이 짜면 올릴 수 있어서, 법이 바뀔 때 새로 배포하는 쪽이 낫다고 봤다.
 
 3. **긴급 정지는 둘 다, 다시 켜기는 감사인만**
    - `pause()` 는 발행사나 감사인 누구든 부를 수 있고, 켜지면 `_update` 맨 앞에서 발행, 전송, 상환이 전부 `PAUSED` 로 멈춘다 (`test_Fix_PauseStopsEverything`). 둘 말고 다른 주소는 `NOT_ALLOWED` 다 (`test_Fix_OthersCannotPause`).
@@ -125,8 +125,37 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
 ### 그리고 아직 못 고친 것 (5단계)
 
 - "24시간에 1억" 이 아니라 "날짜마다 1억" 이라서, UTC 23시 59분 59초에 1억, 1초 뒤 0시에 또 1억을 찍을 수 있다. 2초 사이에 2억 원이 나간다 (`test_Limit_TwiceAroundMidnight`). 지난 24시간을 계속 세려면 발행 기록을 쌓아 둬야 해서 이번엔 단순한 쪽을 골랐다.
-- 감사인이 멈추고 안 풀면 아무도 못 푼다 (`test_Limit_AuditorCanHaltForever`). 발행사를 막으려고 감사인한테 힘을 몰아준 대가다. 이것도 6단계 멀티시그에서 다시 본다.
-- 4단계 `destroyFrozenFunds` 는 `super._update` 로 검사를 건너뛰어서 정지 중에도 태울 수 있다. 돈이 새로 나가는 건 아니라 그대로 뒀다.
+- 감사인이 멈추고 안 풀면 아무도 못 푼다 (`test_Limit_AuditorCanHaltForever`). 발행사를 막으려고 감사인한테 힘을 몰아준 대가다. → 6단계에서 정지가 3일 넘으면 발행사(멀티시그)도 풀 수 있게 고쳤다 (`test_Fix_MultisigUnpausesAfterAuditorStuck`).
+- 4단계 `destroyFrozenFunds` 는 `super._update` 로 검사를 건너뛰어서 정지 중에도 태울 수 있다. 돈이 새로 나가는 건 아니라 그대로 뒀다. → 6단계에서 정지 중엔 태우기도 `PAUSED` 로 막았다 (`test_Fix_DestroyBlockedWhilePaused`). 사고 조사 중에 기록을 지우는 일은 없어야 해서다.
+
+## 프로젝트 핵심 요소 (6단계)
+
+5단계까지 발행사는 지갑 하나(키 하나)였다. 한도와 정지로 피해 크기는 줄였지만, 그 키 하나만 있으면 발행, KYC, 동결, 태우기를 혼자 다 할 수 있었다. 은행에서 큰 거래를 담당자 한 명이 아니라 결재 두 단계로 처리하는 것처럼, 발행사 키를 세 사람이 나눠 갖는 단계다.
+
+1. **발행사를 3명 중 2명 멀티시그로**
+   - `src/KRWSMultiSig.sol` 을 따로 만들고, KRWS 를 배포할 때 owner 자리에 사람 지갑 대신 이 컨트랙트 주소를 넣는다. 서명자는 대표, 준법감시인, 리스크 담당 셋이고 2명이 승인해야 한다.
+   - 한 명이 `propose(대상, 부를 함수)` 로 할 일을 올리면 올린 사람은 찬성으로 친다. 다른 서명자가 `approve` 하면 `execute` 로 실행된다 (`test_Fix_TwoSignersCanIssue`).
+   - 서명자 지갑으로 KRWS 를 바로 부르면 owner 가 아니라서 막힌다. 대표 키를 훔쳐도 혼자서는 아무것도 못 찍는다 (`test_Fix_StolenKeyCannotCallDirectly`).
+   - 4단계에서 발행사 혼자 정하던 동결도 이제 두 명이 필요하다 (`test_Fix_FreezeNeedsTwoSigners`). 서명자가 아닌 주소는 올리기, 승인, 실행 다 `NOT_SIGNER` 다 (`test_Fix_OutsiderCannotUse`).
+
+2. **누가 승인했는지 적어 둠**
+   - 처음엔 승인 수만 숫자로 셌다 (`test/naive/NaiveMultiSig.sol`). 그런데 누가 승인했는지는 안 적어서, 대표 키 하나로 `approve` 를 두 번 부르니 "2명 승인" 이 되어 하루 한도 1억 원을 혼자 다 찍었다 (`test_Exploit_OneKeyApprovesTwice`).
+   - 고친 버전은 `approved[제안 번호][서명자]` 를 남기고, 이미 승인한 사람이 또 하면 `ALREADY_APPROVED` 로 막는다 (`test_Fix_SameSignerCannotApproveTwice`).
+   - 같은 제안을 두 번 실행해서 두 번 찍는 것도 `ALREADY_EXECUTED` 로 막는다 (`test_Fix_CannotExecuteTwice`).
+   - KRWS 쪽에서 막히면(한도 초과, 동결 등) 실행 전체가 `CALL_FAILED` 로 되돌아가고, 실행됨 표시도 같이 되돌아간다 (`test_Fix_FailedCallRollsBack`).
+   - 배포할 때 필요 승인 수가 1이거나 서명자 수보다 크면 `BAD_REQUIRED`, 같은 주소를 두 번 넣거나 0 주소를 넣으면 `BAD_SIGNER` 다 (`test_Constructor_*` 4개).
+
+3. **5단계에서 남긴 정지 문제 두 개**
+   - 감사인이 멈추고 안 풀어도 3일(`AUDITOR_PAUSE_MAX`)이 지나면 발행사가 풀 수 있다. 발행사가 멀티시그라서 키 하나 훔친 사람은 3일을 기다려도 못 푼다. 다른 주소는 여전히 `ONLY_AUDITOR` 다 (`test_Fix_MultisigUnpausesAfterAuditorStuck`).
+   - 정지 중에는 동결 잔고 태우기도 막았다 (`test_Fix_DestroyBlockedWhilePaused`).
+
+### 그리고 아직 못 고친 것 (6단계)
+
+- 서명자 두 명이 짜면 무엇이든 된다. 대표와 준법감시인이 아무 문제 없는 alice 를 동결하고 7일 뒤 지울 수 있다 (`test_Limit_TwoSignersCanCollude`). 한 명이 하던 걸 두 명이 짜야 하게 바꾼 것까지다.
+- 제안에 만료 시간이 없다. 대표가 올리고 잊은 발행 제안을 반년 뒤에 준법감시인이 승인해도 그대로 실행된다 (`test_Limit_OldProposalStillExecutes`).
+- KRWS 는 owner 가 멀티시그인지 모른다. 사람 지갑 하나를 owner 로 넣으면 그 키를 훔친 사람이 감사인 정지를 3일 뒤에 풀어 버린다 (`test_Limit_SingleKeyOwnerUnpauses`). 배포하는 사람이 멀티시그를 넣어야 한다.
+- 긴급 정지도 발행사 쪽은 두 명이 있어야 걸 수 있어서 5단계보다 느려졌다. 급할 땐 감사인 혼자 거는 걸로 버틴다.
+- 서명자를 바꾸는 기능이 없다. 세 명 중 두 명이 키를 잃어버리면 발행사 기능이 전부 멈춘다. 서명자를 바꾸는 것도 멀티시그 승인으로 하게 하면 되는데 이번엔 작은 단계라 뺐다.
 
 ## 시스템 아키텍처 & 라이프사이클 흐름
 
@@ -238,12 +267,33 @@ sequenceDiagram
     K-->>T: ONLY_AUDITOR
 ```
 
+6단계에서는 발행사가 하던 일이 멀티시그를 거친다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as 대표 (ceo)
+    actor P as 준법감시인 (compliance)
+    participant M as KRWSMultiSig.sol
+    participant K as KRWS.sol
+
+    Note over C,K: 키 하나로는 안 됨 (test_Fix_SameSignerCannotApproveTwice)
+    C->>M: propose(KRWS, freeze(mallory))
+    C->>M: approve(0)
+    M-->>C: ALREADY_APPROVED
+
+    Note over C,K: 두 명이면 실행 (test_Fix_FreezeNeedsTwoSigners)
+    P->>M: approve(0)
+    P->>M: execute(0)
+    M->>K: freeze(mallory) (owner 가 멀티시그라 통과)
+```
+
 ## 기술 스택
 
 | 구분 | 사용 기술 |
 | --- | --- |
 | 언어 | Solidity 0.8.31 (EVM osaka) |
-| 라이브러리 | OpenZeppelin Contracts 5.1.0 (ERC20, Ownable) |
+| 라이브러리 | OpenZeppelin Contracts 5.1.0 (ERC20, Ownable). 멀티시그는 라이브러리 없이 직접 작성 |
 | 테스트 | Foundry (forge 1.8.1), forge-std 1.17.0 |
 
 ## 트러블슈팅 및 환경 최적화
@@ -293,6 +343,15 @@ sequenceDiagram
 > **해결 방안**
 > 테스트를 지우지 않고 "1조 원은 `DAILY_LIMIT` 로 막히지만 1억 원은 여전히 거짓 준비금으로 찍힌다" 로 고쳤다. 한계가 없어진 게 아니라 크기가 줄어든 거라서 남겨 두는 게 맞다고 봤다. 5단계 검사 열여섯 군데(`PAUSED`, `pause` 권한과 그 안의 발행사, 감사인 각각, `ALREADY_PAUSED`, `NOT_PAUSED`, `ONLY_AUDITOR`, `paused` 켜기와 끄기, 이벤트 두 개, `DAILY_LIMIT`, `<=` 를 `<` 로, 오늘 쓴 양 더하기, 날 바뀌면 0, 날짜 저장)도 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
 
+> **문제 상황 (6단계)**
+> 멀티시그를 붙이고 나니 5단계 `test_Limit_AuditorCanHaltForever` 가 실패했다. 그리고 검사를 하나씩 지워 보다가, 생성자의 "필요 승인 수가 서명자 수보다 크면 안 됨" 검사와 `BAD_SIGNER` 검사를 지워도 테스트가 다 통과했다.
+>
+> **원인 분석**
+> 앞의 것은 정지 3일 뒤 발행사도 풀 수 있게 바꿔서 "1년이 지나도 못 푼다" 가 더는 맞지 않게 된 것이다. 뒤의 것은 생성자 테스트 하나에 `new KRWSMultiSig` 네 번을 `vm.expectRevert` 로 이어 붙여 놨는데, 테스트가 쓴 가스가 13,394 밖에 안 됐다. 배포 네 번 치고 너무 적어서, 첫 번째 뒤의 배포는 제대로 확인되지 않고 있었다.
+>
+> **해결 방안**
+> 앞의 테스트는 6단계에서 고친 거라 05 에서 빼고 06 의 `test_Fix_MultisigUnpausesAfterAuditorStuck` 로 옮겼다. 생성자 테스트는 `expectRevert` 하나에 배포 하나씩 4개로 나눴다. 없는 제안 번호(`NO_PROPOSAL`)와 3일 뒤 아무나 풀 수 있는지도 테스트에 넣었다. 그 뒤 6단계 검사 스물세 군데(멀티시그 17, KRWS 6)를 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
+
 ## 실행 가이드 (Quick Start)
 
 사전 조건: [Foundry](https://book.getfoundry.sh/getting-started/installation)
@@ -312,7 +371,7 @@ forge test -vv
 | 3 | KYC: 확인된 주소끼리만 주고받기 | ✅ 2026-11-22 |
 | 4 | 동결: 범죄 연루 주소 동결 ([stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 연결) | ✅ 2026-12-05 |
 | 5 | 하루 발행 한도와 긴급 정지 | ✅ 2026-12-05 |
-| 6 | 발행 승인을 여러 명 서명으로 (멀티시그) | |
+| 6 | 발행 승인을 여러 명 서명으로 (멀티시그) | ✅ 2026-12-13 |
 | 7 | 준비금과 발행량을 보여주는 웹 화면 | |
 | 8 | Spring + web3j 백엔드 연결 | |
 | 9 | 테스트넷 Uniswap에 KRWS/USDC 풀 만들어 환전 흉내 | |
@@ -321,6 +380,7 @@ forge test -vv
 
 ## 업데이트 기록
 
+- **2026-12-13** 6단계. `KRWSMultiSig.sol`(3명 중 2명), KRWS 의 `AUDITOR_PAUSE_MAX`(정지 3일 뒤 발행사도 풀기)와 정지 중 태우기 막기, 처음 만든 버전 `NaiveMultiSig.sol`, 테스트 18개 추가. 5단계 `test_Limit_AuditorCanHaltForever` 는 고쳐서 06 으로 옮김. 전체 테스트 69개.
 - **2026-12-05** 5단계. 하루 발행 한도(`DAILY_ISSUE_LIMIT`, 상수)와 `pause`, `unpause`, 처음 만든 버전 `NaiveLimitKRWS.sol`, 테스트 10개 추가. 2단계 `test_Limit_AuditorCanLie` 를 하루 1억 원 기준으로 고침. 전체 테스트 52개.
 - **2026-12-05** 4단계. `freeze`, `unfreeze`, `destroyFrozenFunds` 와 `_update` 의 동결 검사, 처음 만든 버전 `NaiveFreezeKRWS.sol`, 테스트 12개 추가. 3단계에서 묶이던 KYC 취소 주소의 돈도 동결 후 정리할 수 있게 됨. 전체 테스트 42개.
 - **2026-11-22** 3단계. `setKyc` 와 `_update` 의 KYC 검사, 처음 만든 버전 `NaiveKycKRWS.sol`, 테스트 10개 추가. 1, 2단계 테스트 `setUp` 에 KYC 세 줄 추가. 전체 테스트 30개.
@@ -332,19 +392,22 @@ forge test -vv
 ```
 krw-stablecoin-lab/
 ├── src/
-│   └── KRWS.sol                 # 원화 스테이블코인 (5단계까지)
+│   ├── KRWS.sol                 # 원화 스테이블코인 (6단계까지)
+│   └── KRWSMultiSig.sol         # 발행사 멀티시그 (3명 중 2명)
 ├── test/
 │   ├── 01_IssueRedeem.t.sol     # 발행, 상환 테스트 8개
 │   ├── 02_Reserve.t.sol         # 준비금 테스트 12개
 │   ├── 03_Kyc.t.sol             # KYC 테스트 10개
 │   ├── 04_Freeze.t.sol          # 동결 테스트 12개
-│   ├── 05_LimitPause.t.sol      # 하루 한도, 긴급 정지 테스트 10개
+│   ├── 05_LimitPause.t.sol      # 하루 한도, 긴급 정지 테스트 9개
+│   ├── 06_MultiSig.t.sol        # 멀티시그 테스트 18개
 │   └── naive/
 │       ├── NaiveKRWS.sol        # 1단계 처음 만든 버전 (발행사가 남의 잔고를 지움)
 │       ├── NaiveReserveKRWS.sol # 2단계 처음 만든 버전 (발행사가 준비금을 직접 올림)
 │       ├── NaiveKycKRWS.sol     # 3단계 처음 만든 버전 (발행할 때만 KYC를 봄)
 │       ├── NaiveFreezeKRWS.sol  # 4단계 처음 만든 버전 (동결 안 된 지갑도 바로 지움)
-│       └── NaiveLimitKRWS.sol   # 5단계 처음 만든 버전 (발행사가 한도를 바꿈)
+│       ├── NaiveLimitKRWS.sol   # 5단계 처음 만든 버전 (발행사가 한도를 바꿈)
+│       └── NaiveMultiSig.sol    # 6단계 처음 만든 버전 (한 명이 두 번 승인)
 └── foundry.toml
 ```
 
