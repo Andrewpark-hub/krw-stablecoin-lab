@@ -173,15 +173,5 @@ contract LimitPauseTest is Test {
         assertEq(krws.totalSupply(), 2 * LIMIT, "two limits in two seconds");
     }
 
-    function test_Limit_AuditorCanHaltForever() public {
-        // 감사인이 멈추고 안 풀면 아무도 못 푼다. 발행사 키를 막으려고 감사인한테 힘을 몰아준 대가다.
-        vm.prank(auditor);
-        krws.pause();
-        vm.warp(block.timestamp + 365 days);
-
-        vm.prank(issuer);
-        vm.expectRevert(bytes("ONLY_AUDITOR"));
-        krws.unpause();
-        assertTrue(krws.paused(), "still paused after a year");
-    }
+    // test_Limit_AuditorCanHaltForever 는 6단계에서 고쳐서 06_MultiSig.t.sol 의 test_Fix_MultisigUnpausesAfterAuditorStuck 로 옮겼다.
 }
