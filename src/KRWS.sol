@@ -4,20 +4,22 @@ pragma solidity 0.8.31;
 import {ERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/ERC20.sol";
 import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 
-/// @title KRWS - 원화 스테이블코인 실습 (5단계: 하루 발행 한도와 긴급 정지)
+/// @title KRWS - 원화 스테이블코인 실습 (6단계: 발행사를 멀티시그로)
 /// @notice 1 KRWS = 1원. 발행사(owner)만 새로 찍을 수 있고,
 ///         상환은 보유자가 자기 토큰을 직접 태우면서 신청한다.
 ///         발행은 감사인이 올린 은행 잔고(준비금)를 넘을 수 없다.
 ///         KYC 확인된 주소끼리만 받고 보내고 상환할 수 있다.
 ///         발행사가 동결한 주소는 아무것도 못 하고, 동결하고 7일이 지나면 그 잔고를 태울 수 있다.
 ///         하루에 1억 원까지만 찍을 수 있고, 사고가 나면 발행사나 감사인이 전체를 멈출 수 있다.
+///         발행사(owner)는 사람 한 명이 아니라 KRWSMultiSig 로 두고, 3명 중 2명이 승인해야 움직인다.
 /// @dev 고친 것: 발행사가 남의 잔고를 마음대로 지우지 못한다 (1단계, test/naive/NaiveKRWS.sol 반례)
 ///      고친 것: 준비금보다 많이 못 찍고, 준비금은 발행사가 아니라 감사인이 올린다 (2단계, test/naive/NaiveReserveKRWS.sol 반례)
 ///      고친 것: 발행 때만이 아니라 모든 이동에서 KYC를 확인한다 (3단계, test/naive/NaiveKycKRWS.sol 반례)
 ///      고친 것: 묶인 돈은 동결한 주소만, 7일 기다린 뒤에만 태울 수 있다 (4단계, test/naive/NaiveFreezeKRWS.sol 반례)
 ///      고친 것: 하루 한도는 상수라 발행사 키를 훔쳐도 못 올리고, 정지는 감사인만 푼다 (5단계, test/naive/NaiveLimitKRWS.sol 반례)
+///      고친 것: 정지가 3일 넘게 안 풀리면 발행사도 풀 수 있고, 정지 중에는 동결 잔고도 못 태운다 (6단계)
 ///      못 고친 것: 감사인이 거짓 숫자를 올리면 막을 수 없다 (하루 1억 원까지로 줄었을 뿐)
-///      못 고친 것: 누구를 동결할지는 발행사 혼자 정한다
+///      못 고친 것: 이 컨트랙트는 owner 가 멀티시그인지 모른다. 사람 지갑 하나를 owner 로 넣으면 5단계와 똑같다.
 contract KRWS is ERC20, Ownable {
     event Issued(address indexed to, uint256 amount);
     event RedeemRequested(uint256 indexed requestId, address indexed holder, uint256 amount);
@@ -62,6 +64,11 @@ contract KRWS is ERC20, Ownable {
 
     // 긴급 정지. 켜져 있으면 발행, 전송, 상환이 전부 멈춘다.
     bool public paused;
+    uint256 public pausedAt;
+
+    // 정지가 이만큼 넘게 이어지면 감사인이 아니어도 발행사(멀티시그)가 풀 수 있다.
+    // 5단계에서는 감사인이 멈추고 안 풀면 영원히 멈춰 있었다.
+    uint256 public constant AUDITOR_PAUSE_MAX = 3 days;
 
     constructor(address issuer, address auditor_) ERC20("KRW Stable", "KRWS") Ownable(issuer) {
         require(auditor_ != issuer, "AUDITOR_IS_ISSUER");
@@ -105,6 +112,7 @@ contract KRWS is ERC20, Ownable {
     // 동결하고 7일이 지난 주소의 잔고를 태운다.
     // 동결 안 된 주소는 못 태우니까 1단계처럼 아무 지갑이나 지울 수는 없다.
     function destroyFrozenFunds(address account) external onlyOwner {
+        require(!paused, "PAUSED");
         require(isFrozen[account], "NOT_FROZEN");
         require(block.timestamp >= frozenAt[account] + DESTROY_WAIT, "WAIT_NOT_OVER");
         uint256 amount = balanceOf(account);
@@ -119,12 +127,15 @@ contract KRWS is ERC20, Ownable {
         require(msg.sender == owner() || msg.sender == auditor, "NOT_ALLOWED");
         require(!paused, "ALREADY_PAUSED");
         paused = true;
+        pausedAt = block.timestamp;
         emit Paused(msg.sender);
     }
 
     // 다시 켜는 건 감사인만 한다. 발행사 키를 훔친 사람이 정지를 바로 풀지 못하게.
+    // 다만 3일이 지나도 감사인이 안 풀면 발행사도 풀 수 있다. 발행사가 멀티시그라서 키 하나 훔쳐서는 못 한다.
     function unpause() external {
-        require(msg.sender == auditor, "ONLY_AUDITOR");
+        bool auditorStuck = msg.sender == owner() && block.timestamp >= pausedAt + AUDITOR_PAUSE_MAX;
+        require(msg.sender == auditor || auditorStuck, "ONLY_AUDITOR");
         require(paused, "NOT_PAUSED");
         paused = false;
         emit Unpaused(msg.sender);
