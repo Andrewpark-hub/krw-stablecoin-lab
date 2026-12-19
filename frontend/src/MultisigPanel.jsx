@@ -3,6 +3,7 @@ import { decodeFunctionData, encodeFunctionData, isAddress } from "viem";
 import { KRWS_ADDRESS, MULTISIG_ADDRESS, krwsAbi, multisigAbi } from "./contracts.js";
 import { roleName } from "./wagmi.js";
 import { left, short, time, won } from "./format.js";
+import Mark from "./Mark.jsx";
 
 const ms = { address: MULTISIG_ADDRESS, abi: multisigAbi };
 
@@ -78,7 +79,7 @@ function MultisigPanel({ client, account, refreshKey, send, busy }) {
     load();
   }, [client, refreshKey]);
 
-  if (!d) return <p className="card">불러오는 중...</p>;
+  if (!d) return <p className="card">불러오는 중…</p>;
 
   const now = BigInt(Math.floor(Date.now() / 1000));
   const me = account?.toLowerCase();
@@ -158,7 +159,7 @@ function MultisigPanel({ client, account, refreshKey, send, busy }) {
                 <div className="chips">
                   {d.signers.map((s, i) => (
                     <span key={s} className={p.approvedBy[i] ? "chip yes" : "chip"}>
-                      {p.approvedBy[i] ? "✓ " : ""}
+                      {p.approvedBy[i] && <Mark ok size={10} />}
                       {roleName(s) || short(s)}
                     </span>
                   ))}
@@ -205,7 +206,7 @@ function MultisigPanel({ client, account, refreshKey, send, busy }) {
               </select>
             )}
             {needsAddr && (
-              <input placeholder={action === "replaceSigner" ? "새 서명자 주소 0x..." : "대상 주소 0x..."} value={addr} onChange={(e) => setAddr(e.target.value.trim())} />
+              <input placeholder={action === "replaceSigner" ? "새 서명자 주소 0x…" : "대상 주소 0x…"} value={addr} onChange={(e) => setAddr(e.target.value.trim())} />
             )}
             {action === "issue" && (
               <input inputMode="numeric" placeholder="금액 (원)" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />

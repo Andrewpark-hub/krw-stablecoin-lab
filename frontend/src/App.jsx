@@ -34,7 +34,7 @@ function App() {
   // 모든 쓰기 거래는 여기를 거친다: 보내고 → 블록에 들어갈 때까지 기다리고 → 화면 새로고침
   async function send(label, contract, functionName, args) {
     setBusy(true);
-    setMsg({ type: "info", text: `${label} 보내는 중...` });
+    setMsg({ type: "info", text: `${label} 보내는 중…` });
     try {
       // 보내기 전에 한 번 돌려 본다. 막히면 여기서 FROZEN 같은 이유가 나오고 거래는 안 나간다.
       await client.simulateContract({ ...contract, functionName, args, account: address });
@@ -74,10 +74,9 @@ function App() {
     <main className="page">
       <header className="top">
         <div>
-          <p className="eyebrow">원화 스테이블코인 학습 레포 7단계</p>
           <h1>KRWS 대시보드</h1>
           <p className="chain">
-            {TARGET_CHAIN.name} 네트워크, KRWS <code>{short(KRWS_ADDRESS)}</code>, 멀티시그 <code>{short(MULTISIG_ADDRESS)}</code>
+            원화 스테이블코인 학습 레포 7단계. {TARGET_CHAIN.name} 네트워크, KRWS <code>{short(KRWS_ADDRESS)}</code>, 멀티시그 <code>{short(MULTISIG_ADDRESS)}</code>
           </p>
         </div>
 

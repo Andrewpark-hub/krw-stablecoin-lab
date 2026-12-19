@@ -39,7 +39,7 @@ function StatusPanel({ client, account, refreshKey, send, busy }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey]);
 
-  if (!g) return <p className="card">불러오는 중...</p>;
+  if (!g) return <p className="card">불러오는 중…</p>;
 
   const now = BigInt(Math.floor(Date.now() / 1000));
   const isAuditor = account && account.toLowerCase() === g.auditor.toLowerCase();
@@ -121,7 +121,7 @@ function StatusPanel({ client, account, refreshKey, send, busy }) {
       <div className="card">
         <p className="label">주소 조회</p>
         <form className="row" onSubmit={lookup}>
-          <input placeholder="0x..." value={query} onChange={(e) => setQuery(e.target.value.trim())} />
+          <input placeholder="0x…" value={query} onChange={(e) => setQuery(e.target.value.trim())} />
           <button disabled={!isAddress(query)}>조회</button>
         </form>
         {found && (

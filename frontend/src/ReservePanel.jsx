@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { KRWS_ADDRESS, krwsAbi } from "./contracts.js";
 import { left, time, won } from "./format.js";
+import Mark from "./Mark.jsx";
 
 const krws = { address: KRWS_ADDRESS, abi: krwsAbi };
 
@@ -21,7 +22,7 @@ function ReservePanel({ client, account, refreshKey, send, busy }) {
     load();
   }, [client, refreshKey]);
 
-  if (!d) return <p className="card">불러오는 중...</p>;
+  if (!d) return <p className="card">불러오는 중…</p>;
 
   const now = BigInt(Math.floor(Date.now() / 1000));
   const today = now / 86400n;
@@ -68,7 +69,9 @@ function ReservePanel({ client, account, refreshKey, send, busy }) {
         <ul className="checks">
           {checks.map((c) => (
             <li key={c.label} className={c.ok ? "ok" : "no"}>
-              <span className="mark">{c.ok ? "✓" : "✕"}</span>
+              <span className="mark">
+                <Mark ok={c.ok} />
+              </span>
               <span>
                 <b>{c.label}</b>
                 <small>{c.detail}</small>

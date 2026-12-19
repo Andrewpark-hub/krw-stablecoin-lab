@@ -28,7 +28,7 @@ function HolderPanel({ client, account, refreshKey, send, busy }) {
   }, [client, account, refreshKey]);
 
   if (!account) return <p className="card muted">지갑을 연결하면 내 잔고를 볼 수 있다.</p>;
-  if (!d) return <p className="card">불러오는 중...</p>;
+  if (!d) return <p className="card">불러오는 중…</p>;
 
   // 화면에서 미리 알려 주는 것뿐이고, 실제로 막는 건 컨트랙트의 _update 다
   let blocked = "";
@@ -68,7 +68,7 @@ function HolderPanel({ client, account, refreshKey, send, busy }) {
       <div className="card">
         <p className="label">보내기</p>
         <form className="stack" onSubmit={transfer}>
-          <input placeholder="받는 주소 0x..." value={to} onChange={(e) => setTo(e.target.value.trim())} />
+          <input placeholder="받는 주소 0x…" value={to} onChange={(e) => setTo(e.target.value.trim())} />
           <input inputMode="numeric" placeholder="금액 (원)" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
           <button disabled={busy || !isAddress(to) || !amount}>보내기</button>
         </form>
