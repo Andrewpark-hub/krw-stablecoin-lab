@@ -28,3 +28,4 @@ dist/
 
 # Claude 미리보기 설정
 .claude/
+skills-lock.json
