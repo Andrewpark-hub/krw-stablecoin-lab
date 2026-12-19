@@ -3,7 +3,7 @@
 ![Solidity](https://img.shields.io/badge/Solidity-0.8.31-363636?logo=solidity)
 ![Foundry](https://img.shields.io/badge/Foundry-tested-orange)
 ![OpenZeppelin](https://img.shields.io/badge/OpenZeppelin-5.1.0-4E5EE4)
-![Network](https://img.shields.io/badge/Network-Testnet%20only-lightgrey)
+![Network](https://img.shields.io/badge/Network-Sepolia-lightgrey)
 
 원화 스테이블코인을 발행사 입장에서 처음부터 만들어 보는 실습 레포입니다. **1 KRWS = 1원**으로 정하고, 발행과 상환부터 시작해서 준비금 확인, KYC, 동결, 발행 한도, 멀티시그처럼 실제 발행사가 갖춰야 할 기능을 한 단계씩 붙여 나갈 계획입니다. 나중에는 직접 만들고 있는 체인 [KRES](https://github.com/Andrewpark-hub/kres) 위로 옮기는 것까지 해 볼 생각입니다.
 
@@ -165,9 +165,18 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
 - ~~서명자를 바꾸는 기능이 없다.~~ → 12-19 에 멀티시그 승인으로 바꾸게 했다. 다만 세 명 중 두 명이 키를 한꺼번에 잃어버리면 승인할 사람이 없어서 여전히 바꿀 수 없다.
 - 서명자 바꾸기도 두 명이면 된다. 대표와 준법감시인이 짜면 반대하는 리스크 담당을 자기 사람으로 바꿀 수 있다 (`test_Limit_TwoSignersCanKickOutThird`). 위의 "두 명이 짜면 무엇이든 된다" 와 같은 문제다.
 
-## 프로젝트 핵심 요소 (7단계, 진행 중)
+## 프로젝트 핵심 요소 (7단계)
 
-지금까지는 테스트 코드로만 확인했다. 은행이나 감독기관 사람이 보는 건 코드가 아니라 화면이라서, 체인에 있는 숫자를 그대로 읽어서 보여 주는 화면을 만들었다. 지금은 내 컴퓨터(anvil)에서 돌아가고, 다음에 Sepolia 에 올린다.
+지금까지는 테스트 코드로만 확인했다. 은행이나 감독기관 사람이 보는 건 코드가 아니라 화면이라서, 체인에 있는 숫자를 그대로 읽어서 보여 주는 화면을 만들었다. 내 컴퓨터(anvil)에서 먼저 돌려 보고 Sepolia 테스트넷에 올렸다.
+
+**Sepolia 배포 (2026-12-19, Sourcify `exact_match`)**
+
+| 컨트랙트 | 주소 |
+| --- | --- |
+| KRWS | [`0x60bc1B98474137d71CBadF5B93F47b56e223Ca3b`](https://sepolia.etherscan.io/address/0x60bc1B98474137d71CBadF5B93F47b56e223Ca3b) |
+| KRWSMultiSig | [`0xb9D58aCAf850D955AE48dAF77A3a3E14C814008C`](https://sepolia.etherscan.io/address/0xb9D58aCAf850D955AE48dAF77A3a3E14C814008C) |
+
+서명자는 3명 중 2명이다. 대표와 준법감시인은 배포용 테스트 지갑, 리스크 담당은 내 MetaMask, 감사인도 테스트 지갑이다. 감사인 보고 5억 원, 리스크 담당 지갑에 1천만 원 발행까지 해 두었고, 리스크 담당이 화면에서 직접 승인해 볼 500만 원 발행 제안(#2)을 남겨 두었다. 이 제안은 7일 뒤 만료되고, 준비금 보고는 24시간마다 감사인이 다시 올려야 발행이 된다.
 
 1. **지급준비 검증 화면**
    - 감사인이 보고한 은행 잔고와 총 발행량을 나란히 보여 주고 담보율을 계산한다.
@@ -180,6 +189,8 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
    - 발행, KYC, 동결, 동결 풀기, 태우기, 정지 풀기, 서명자 바꾸기를 제안으로 올릴 수 있다.
 3. **동결과 정지 화면**: 긴급 정지 상태와 발행사가 언제부터 풀 수 있는지, 보유자별 KYC, 동결, 잔고, 태우기까지 남은 시간.
 4. **내 지갑 화면**: 잔고, 보내기, 상환 신청. 동결된 주소로 보내면 컨트랙트가 돌려준 이유(`FROZEN`)를 그대로 보여 준다.
+
+화면은 Hallmark 와 Impeccable 두 디자인 검사 도구로 한 번 다듬었다. 배치와 기능은 그대로 두고, 검사가 짚은 것(키보드 포커스 표시가 없음, 어두운 화면에서 버튼 글자 대비, 흰색을 토큰 밖에 직접 씀, 제목 위의 작은 안내 문구, 글자로 넣은 체크 표시)만 고쳤다.
 
 로컬에서는 MetaMask 없이 anvil 테스트 계정(대표, 준법감시인, 리스크 담당, 감사인, alice, bob, mallory)을 골라서 접속한다. anvil 계정은 공개된 테스트 니모닉에서 나오는 거라 로컬에서만 쓴다. 배포 스크립트 `script/DeployLocal.s.sol` 이 컨트랙트 두 개를 올리고, 예시 데이터(준비금 5억, 발행 3건, mallory 동결, 승인 대기 제안 1개)를 넣고, 화면이 읽을 주소를 `frontend/.env.local` 에 적는다.
 
@@ -396,6 +407,15 @@ sequenceDiagram
 > **해결 방안**
 > 보내기 전에 `simulateContract` 로 한 번 돌려 보게 했다. 막히는 거래는 여기서 이유와 함께 멈추고 체인에는 나가지 않는다. 다시 눌러서 "보내기 막힘: FROZEN" 이 나오는 걸 확인했다.
 
+> **문제 상황 (7단계, Sepolia)**
+> 로컬에서 잘 되던 배포 스크립트를 Sepolia 에 돌렸더니 첫 거래(멀티시그 배포)가 실패했다. 가스 여유를 2배로 늘려도 똑같이 실패했다.
+>
+> **원인 분석**
+> 두 번 다 영수증의 `gasUsed` 가 가스 한도와 정확히 같았다(1,389,382 와 2,137,512). 가스가 모자라서 멈춘 것이다. Sepolia 노드에 `eth_estimateGas` 로 직접 물어보니 멀티시그 배포에 약 710만 가스가 든다고 나왔는데, forge(1.8.1) 시뮬레이션은 약 107만으로 잡고 있었다. 실제로 성공한 배포에서도 멀티시그 7,043,194, KRWS 9,247,671 가스를 썼다. 두 값이 왜 이렇게 다른지는 아직 확인하지 못했다.
+>
+> **해결 방안**
+> `--gas-estimate-multiplier 900` 으로 forge 값의 9배를 한도로 잡았다. 거래 하나의 가스 한도(16,777,216)를 넘지 않는 선이다. `--slow` 를 붙여서 하나가 실패하면 뒤의 거래는 안 보내게 했고, 그래서 실패한 두 번은 거래 하나씩만 나갔다. 10개 거래가 모두 성공한 뒤 `cast call` 로 owner, 준비금, 발행량, 제안 승인 수를 다시 읽어 확인했다.
+
 ## 실행 가이드 (Quick Start)
 
 사전 조건: [Foundry](https://book.getfoundry.sh/getting-started/installation)
@@ -419,6 +439,8 @@ cd frontend && npm install && npm run dev
 
 브라우저에서 http://localhost:5173 을 열고 오른쪽 위에서 테스트 계정을 고른다. anvil 을 껐다 켜면 배포 스크립트부터 다시 돌린다.
 
+Sepolia 에 올린 컨트랙트로 화면을 보려면 로컬 배포 없이 `cd frontend && npm install && npm run dev` 만 하면 된다(`frontend/.env.local` 이 없으면 Sepolia 로 붙는다). 로컬 배포를 한 번 했다면 `VITE_CHAIN=sepolia npm run dev`. 쓰기는 MetaMask 로 한다.
+
 ## 로드맵
 
 | 단계 | 내용 | 상태 |
@@ -429,7 +451,7 @@ cd frontend && npm install && npm run dev
 | 4 | 동결: 범죄 연루 주소 동결 ([stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 연결) | ✅ 2026-12-05 |
 | 5 | 하루 발행 한도와 긴급 정지 | ✅ 2026-12-05 |
 | 6 | 발행 승인을 여러 명 서명으로 (멀티시그) | ✅ 2026-12-13 |
-| 7 | 준비금과 발행량을 보여주는 웹 화면 | 🚧 로컬 화면 완료 (12-19), Sepolia 남음 |
+| 7 | 준비금과 발행량을 보여주는 웹 화면 (Sepolia 배포) | ✅ 2026-12-19 |
 | 8 | Spring + web3j 백엔드 연결 | |
 | 9 | 테스트넷 Uniswap에 KRWS/USDC 풀 만들어 환전 흉내 | |
 
@@ -437,7 +459,7 @@ cd frontend && npm install && npm run dev
 
 ## 업데이트 기록
 
-- **2026-12-19** 7단계 시작. `frontend/`(Vite, React, wagmi) 화면 4개(지급준비 검증, 멀티시그 승인, 동결과 정지, 내 지갑), 로컬 배포 스크립트 `script/DeployLocal.s.sol`. anvil 에서 승인, 실행, 막힌 송금까지 눌러서 확인. Sepolia 배포는 아직.
+- **2026-12-19** 7단계. `frontend/`(Vite, React, wagmi) 화면 4개(지급준비 검증, 멀티시그 승인, 동결과 정지, 내 지갑), 배포 스크립트 `script/DeployLocal.s.sol`, `script/DeploySepolia.s.sol`. anvil 에서 승인, 실행, 막힌 송금까지 눌러서 확인. Hallmark, Impeccable 검사로 화면 다듬기. Sepolia 배포와 Sourcify 검증.
 - **2026-12-19** 6단계 남은 것 두 개. 제안 7일 만료(`PROPOSAL_LIFETIME`), 멀티시그 승인으로 서명자 바꾸기(`replaceSigner`), 승인 수를 저장하지 않고 실행 때 세기(`approvalCount`), 처음 만든 버전 `NaiveReplaceMultiSig.sol`. 6단계 한계 `test_Limit_OldProposalStillExecutes` 는 고쳐서 `test_Fix_OldProposalCannotRun` 으로 바꿈. 06 테스트 18개 → 25개, 전체 테스트 76개.
 - **2026-12-13** 6단계. `KRWSMultiSig.sol`(3명 중 2명), KRWS 의 `AUDITOR_PAUSE_MAX`(정지 3일 뒤 발행사도 풀기)와 정지 중 태우기 막기, 처음 만든 버전 `NaiveMultiSig.sol`, 테스트 18개 추가. 5단계 `test_Limit_AuditorCanHaltForever` 는 고쳐서 06 으로 옮김. 전체 테스트 69개.
 - **2026-12-05** 5단계. 하루 발행 한도(`DAILY_ISSUE_LIMIT`, 상수)와 `pause`, `unpause`, 처음 만든 버전 `NaiveLimitKRWS.sol`, 테스트 10개 추가. 2단계 `test_Limit_AuditorCanLie` 를 하루 1억 원 기준으로 고침. 전체 테스트 52개.
@@ -469,7 +491,8 @@ krw-stablecoin-lab/
 │       ├── NaiveMultiSig.sol    # 6단계 처음 만든 버전 (한 명이 두 번 승인)
 │       └── NaiveReplaceMultiSig.sol # 6단계 서명자 바꾸기 처음 만든 버전 (나간 사람 승인이 남음)
 ├── script/
-│   └── DeployLocal.s.sol        # anvil 에 배포하고 예시 데이터 넣기 (7단계)
+│   ├── DeployLocal.s.sol        # anvil 에 배포하고 예시 데이터 넣기 (7단계)
+│   └── DeploySepolia.s.sol      # Sepolia 에 배포 (7단계)
 ├── frontend/                    # 7단계 화면 (Vite + React + wagmi)
 │   └── src/
 │       ├── App.jsx              # 계정 연결, 탭, 거래 보내기
@@ -477,7 +500,9 @@ krw-stablecoin-lab/
 │       ├── MultisigPanel.jsx    # 멀티시그 제안, 승인, 실행
 │       ├── StatusPanel.jsx      # 동결과 정지
 │       ├── HolderPanel.jsx      # 내 지갑 (보내기, 상환)
+│       ├── Mark.jsx             # 체크, X 아이콘
 │       ├── contracts.js         # 화면에서 쓰는 ABI
+│       ├── sepolia.json         # Sepolia 배포 주소와 역할 (배포 스크립트가 씀)
 │       └── wagmi.js             # 네트워크와 테스트 계정
 └── foundry.toml
 ```
