@@ -6,6 +6,7 @@ import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 import {KRWS} from "../src/KRWS.sol";
 import {KRWSMultiSig} from "../src/KRWSMultiSig.sol";
 import {NaiveMultiSig} from "./naive/NaiveMultiSig.sol";
+import {NaiveReplaceMultiSig} from "./naive/NaiveReplaceMultiSig.sol";
 
 contract MultiSigTest is Test {
     KRWS krws;
@@ -46,8 +47,19 @@ contract MultiSigTest is Test {
         ms.execute(id);
     }
 
+    // 서명자 바꾸기 제안. target 이 KRWS 가 아니라 멀티시그 자신이다.
+    function _replace(address oldSigner, address newSigner) internal returns (uint256 id) {
+        bytes memory data = abi.encodeCall(KRWSMultiSig.replaceSigner, (oldSigner, newSigner));
+        vm.prank(ceo);
+        id = ms.propose(address(ms), data);
+        vm.prank(compliance);
+        ms.approve(id);
+        vm.prank(ceo);
+        ms.execute(id);
+    }
+
     function _executed(uint256 id) internal view returns (bool done) {
-        (,,, done) = ms.proposals(id);
+        (,, done,) = ms.proposals(id);
     }
 
     // --- 처음 만든 버전 ---
@@ -73,6 +85,41 @@ contract MultiSigTest is Test {
 
         // 3명 중 2명이 필요하다고 해 놓고 한 명이 하루 한도 1억을 다 찍었다
         assertEq(k.balanceOf(ceo), 100_000_000, "one key did it alone");
+    }
+
+    function test_Exploit_RemovedSignerApprovalStillCounts() public {
+        NaiveReplaceMultiSig naive = new NaiveReplaceMultiSig(signers, 2);
+        KRWS k = new KRWS(address(naive), auditor);
+        vm.prank(auditor);
+        k.reportReserve(1_000_000_000);
+        address newRisk = makeAddr("newRisk");
+
+        // 퇴사를 앞둔 리스크 담당이 대표에게 1억 발행 제안을 올려 둔다 (승인 1)
+        vm.prank(risk);
+        uint256 bad = naive.propose(address(k), abi.encodeCall(KRWS.issue, (ceo, 100_000_000)));
+
+        // KYC 는 정상적으로 두 명이 처리
+        vm.prank(ceo);
+        uint256 id = naive.propose(address(k), abi.encodeCall(KRWS.setKyc, (ceo, true)));
+        vm.prank(compliance);
+        naive.approve(id);
+        vm.prank(ceo);
+        naive.execute(id);
+
+        // 리스크 담당을 새 사람으로 바꾼다 (대표 + 준법감시인 승인)
+        vm.prank(ceo);
+        id = naive.propose(address(naive), abi.encodeCall(NaiveReplaceMultiSig.replaceSigner, (risk, newRisk)));
+        vm.prank(compliance);
+        naive.approve(id);
+        vm.prank(ceo);
+        naive.execute(id);
+
+        // 이제 현직 서명자는 대표 한 명만 찬성했는데, 나간 사람 승인이 숫자에 남아 있어서 실행된다
+        vm.prank(ceo);
+        naive.approve(bad);
+        vm.prank(ceo);
+        naive.execute(bad);
+        assertEq(k.balanceOf(ceo), 100_000_000, "one current signer + one removed signer");
     }
 
     // --- 고친 버전 ---
@@ -103,8 +150,7 @@ contract MultiSigTest is Test {
         uint256 id = _run(abi.encodeCall(KRWS.issue, (bob, 5_000)));
 
         assertEq(krws.balanceOf(bob), 5_000, "issued with two approvals");
-        (,, uint256 n,) = ms.proposals(id);
-        assertEq(n, 2, "two approvals");
+        assertEq(ms.approvalCount(id), 2, "two approvals");
         assertTrue(_executed(id), "marked executed");
     }
 
@@ -256,6 +302,136 @@ contract MultiSigTest is Test {
         vm.stopPrank();
     }
 
+    function test_Fix_ProposalExpiresAfterSevenDays() public {
+        // 같은 시각에 제안 두 개를 올린다
+        vm.startPrank(ceo);
+        uint256 onTime = ms.propose(address(krws), abi.encodeCall(KRWS.issue, (bob, 5_000)));
+        uint256 late = ms.propose(address(krws), abi.encodeCall(KRWS.issue, (bob, 5_000)));
+        vm.stopPrank();
+
+        // 7일째 되는 순간까지는 승인도 실행도 된다 (준비금 보고는 하루짜리라 다시 받는다)
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(auditor);
+        krws.reportReserve(1_000_000_000);
+        vm.startPrank(compliance);
+        ms.approve(onTime);
+        ms.approve(late);
+        ms.execute(onTime);
+        vm.stopPrank();
+        assertEq(krws.balanceOf(bob), 5_000, "executed on the last second");
+
+        // 1초만 지나도 실행이 막힌다. 승인이 다 모여 있어도 마찬가지다.
+        vm.warp(block.timestamp + 1);
+        vm.prank(compliance);
+        vm.expectRevert(bytes("EXPIRED"));
+        ms.execute(late);
+
+        // 늦게 승인하는 것도 막힌다
+        vm.prank(risk);
+        vm.expectRevert(bytes("EXPIRED"));
+        ms.approve(late);
+        assertEq(krws.balanceOf(bob), 5_000, "expired proposal did nothing");
+    }
+
+    function test_Fix_OldProposalCannotRun() public {
+        // 6단계 한계였던 것: 대표가 올리고 잊어버린 발행 제안을 반년 뒤에 승인
+        vm.prank(ceo);
+        uint256 id = ms.propose(address(krws), abi.encodeCall(KRWS.issue, (bob, 5_000)));
+
+        vm.warp(block.timestamp + 180 days);
+        vm.prank(compliance);
+        vm.expectRevert(bytes("EXPIRED"));
+        ms.approve(id);
+
+        // 정말 필요하면 새로 올려서 다시 승인받는다
+        vm.prank(auditor);
+        krws.reportReserve(1_000_000_000);
+        _run(abi.encodeCall(KRWS.issue, (bob, 5_000)));
+        assertEq(krws.balanceOf(bob), 5_000, "new proposal works");
+    }
+
+    function test_Fix_ReplaceSignerWithTwoApprovals() public {
+        address newRisk = makeAddr("newRisk");
+        vm.prank(ceo);
+        uint256 rid = ms.propose(address(ms), abi.encodeCall(KRWSMultiSig.replaceSigner, (risk, newRisk)));
+        vm.prank(compliance);
+        ms.approve(rid);
+        vm.expectEmit(true, true, false, false, address(ms));
+        emit KRWSMultiSig.SignerReplaced(risk, newRisk);
+        vm.prank(ceo);
+        ms.execute(rid);
+
+        assertFalse(ms.isSigner(risk), "old signer out");
+        assertTrue(ms.isSigner(newRisk), "new signer in");
+        assertEq(ms.signers(2), newRisk, "same slot in list");
+        assertEq(ms.signerCount(), 3, "still three signers");
+
+        // 나간 사람은 아무것도 못 하고, 새 사람은 승인할 수 있다
+        vm.prank(risk);
+        vm.expectRevert(bytes("NOT_SIGNER"));
+        ms.propose(address(krws), abi.encodeCall(KRWS.issue, (bob, 1)));
+
+        vm.prank(ceo);
+        uint256 id = ms.propose(address(krws), abi.encodeCall(KRWS.issue, (bob, 5_000)));
+        vm.prank(newRisk);
+        ms.approve(id);
+        vm.prank(newRisk);
+        ms.execute(id);
+        assertEq(krws.balanceOf(bob), 5_000, "new signer counted");
+    }
+
+    function test_Fix_ReplaceSignerOnlyThroughMultisig() public {
+        // 서명자가 직접 부르면 막힌다. 키 하나로 다른 사람을 내보낼 수 없다.
+        vm.prank(ceo);
+        vm.expectRevert(bytes("ONLY_MULTISIG"));
+        ms.replaceSigner(risk, ceo);
+
+        // 혼자 올리기만 해서는 실행이 안 된다
+        vm.startPrank(ceo);
+        uint256 id = ms.propose(address(ms), abi.encodeCall(KRWSMultiSig.replaceSigner, (risk, makeAddr("x"))));
+        vm.expectRevert(bytes("NOT_ENOUGH_APPROVALS"));
+        ms.execute(id);
+        vm.stopPrank();
+        assertTrue(ms.isSigner(risk), "risk still signer");
+    }
+
+    function test_Fix_RemovedSignerApprovalDoesNotCount() public {
+        address newRisk = makeAddr("newRisk");
+
+        // 나쁜 버전과 같은 순서: 리스크 담당이 1억 제안을 올리고 바뀐다
+        vm.prank(risk);
+        uint256 bad = ms.propose(address(krws), abi.encodeCall(KRWS.issue, (ceo, 100_000_000)));
+        _replace(risk, newRisk);
+
+        // 대표가 승인해도 지금 서명자 중 찬성은 대표 한 명뿐이다
+        vm.prank(ceo);
+        ms.approve(bad);
+        assertEq(ms.approvalCount(bad), 1, "removed signer not counted");
+        vm.prank(ceo);
+        vm.expectRevert(bytes("NOT_ENOUGH_APPROVALS"));
+        ms.execute(bad);
+        assertEq(krws.balanceOf(ceo), 0, "nothing issued");
+    }
+
+    function test_Fix_ReplaceSignerBadInput() public {
+        // 서명자가 아닌 사람을 바꾸려 하거나, 0 주소나 이미 서명자인 사람을 넣으면 실행이 실패한다
+        bytes[3] memory bad = [
+            abi.encodeCall(KRWSMultiSig.replaceSigner, (alice, bob)),
+            abi.encodeCall(KRWSMultiSig.replaceSigner, (risk, address(0))),
+            abi.encodeCall(KRWSMultiSig.replaceSigner, (risk, ceo))
+        ];
+        for (uint256 i = 0; i < 3; i++) {
+            vm.prank(ceo);
+            uint256 id = ms.propose(address(ms), bad[i]);
+            vm.prank(compliance);
+            ms.approve(id);
+            vm.prank(ceo);
+            vm.expectRevert(bytes("CALL_FAILED"));
+            ms.execute(id);
+        }
+        assertTrue(ms.isSigner(risk), "nothing changed");
+    }
+
     // --- 아직 못 고친 것 ---
 
     function test_Limit_TwoSignersCanCollude() public {
@@ -267,21 +443,11 @@ contract MultiSigTest is Test {
         assertEq(krws.balanceOf(alice), 0, "two signers erased alice");
     }
 
-    function test_Limit_OldProposalStillExecutes() public {
-        // 대표가 올리고 잊어버린 발행 제안
-        vm.prank(ceo);
-        uint256 id = ms.propose(address(krws), abi.encodeCall(KRWS.issue, (bob, 5_000)));
-
-        // 반년 뒤에 준법감시인이 승인하면 그대로 실행된다. 만료 시간이 없다.
-        vm.warp(block.timestamp + 180 days);
-        vm.prank(auditor);
-        krws.reportReserve(1_000_000_000);
-        vm.prank(compliance);
-        ms.approve(id);
-        vm.prank(compliance);
-        ms.execute(id);
-
-        assertEq(krws.balanceOf(bob), 5_000, "half-year-old proposal executed");
+    function test_Limit_TwoSignersCanKickOutThird() public {
+        // 대표와 준법감시인이 짜면 반대하는 리스크 담당을 자기 사람으로 바꿀 수 있다
+        address friend = makeAddr("friend");
+        _replace(risk, friend);
+        assertTrue(ms.isSigner(friend), "two signers replaced the third");
     }
 
     function test_Limit_SingleKeyOwnerUnpauses() public {
