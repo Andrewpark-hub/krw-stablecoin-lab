@@ -149,13 +149,21 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
    - 감사인이 멈추고 안 풀어도 3일(`AUDITOR_PAUSE_MAX`)이 지나면 발행사가 풀 수 있다. 발행사가 멀티시그라서 키 하나 훔친 사람은 3일을 기다려도 못 푼다. 다른 주소는 여전히 `ONLY_AUDITOR` 다 (`test_Fix_MultisigUnpausesAfterAuditorStuck`).
    - 정지 중에는 동결 잔고 태우기도 막았다 (`test_Fix_DestroyBlockedWhilePaused`).
 
+4. **제안 만료와 서명자 바꾸기 (12-19 추가)**
+   - 6단계 처음엔 올린 지 반년 된 제안도 그대로 실행됐다. 이제 제안은 올린 뒤 7일(`PROPOSAL_LIFETIME`) 안에 승인하고 실행해야 한다. 7일째 되는 순간까지는 되고, 1초라도 지나면 승인과 실행 둘 다 `EXPIRED` 다 (`test_Fix_ProposalExpiresAfterSevenDays`, `test_Fix_OldProposalCannotRun`). 정말 필요한 일이면 새로 올려서 다시 승인받는다.
+   - 담당자가 바뀌거나 키를 잃어버렸을 때 `replaceSigner(나가는 사람, 들어오는 사람)` 로 바꾼다. 서명자가 직접 부르면 `ONLY_MULTISIG` 로 막히고, 다른 일처럼 propose 로 올려서 두 명 승인을 받아야 한다. 제안의 대상을 KRWS 가 아니라 멀티시그 자신으로 두면 된다 (`test_Fix_ReplaceSignerOnlyThroughMultisig`, `test_Fix_ReplaceSignerWithTwoApprovals`).
+   - 서명자는 바꾸기만 되고 늘리거나 줄이지는 못한다. 그래서 "3명 중 2명" 이 배포 뒤에도 그대로 유지된다. 서명자가 아닌 사람을 바꾸려 하거나 0 주소, 이미 서명자인 사람을 넣으면 실행이 실패한다 (`test_Fix_ReplaceSignerBadInput`).
+   - 처음엔 6단계처럼 승인 수를 숫자로 저장해 두고 바꾸기만 붙였다 (`test/naive/NaiveReplaceMultiSig.sol`). 그랬더니 퇴사하는 리스크 담당이 올려 둔 1억 발행 제안이, 그 사람이 나간 뒤에도 승인 1개로 남아 있었다. 대표 혼자 승인했는데 "2명 승인" 이 되어 실행됐다 (`test_Exploit_RemovedSignerApprovalStillCounts`).
+   - 고친 버전은 승인 수를 저장하지 않고, 실행할 때마다 지금 서명자 중 승인한 사람을 센다(`approvalCount`). 나간 사람의 승인은 빠진다 (`test_Fix_RemovedSignerApprovalDoesNotCount`). 서명자가 세 명뿐이라 매번 세도 가스가 크게 들지 않는다.
+
 ### 그리고 아직 못 고친 것 (6단계)
 
 - 서명자 두 명이 짜면 무엇이든 된다. 대표와 준법감시인이 아무 문제 없는 alice 를 동결하고 7일 뒤 지울 수 있다 (`test_Limit_TwoSignersCanCollude`). 한 명이 하던 걸 두 명이 짜야 하게 바꾼 것까지다.
-- 제안에 만료 시간이 없다. 대표가 올리고 잊은 발행 제안을 반년 뒤에 준법감시인이 승인해도 그대로 실행된다 (`test_Limit_OldProposalStillExecutes`).
+- ~~제안에 만료 시간이 없다.~~ → 12-19 에 7일 만료를 넣었다 (`test_Fix_OldProposalCannotRun`).
 - KRWS 는 owner 가 멀티시그인지 모른다. 사람 지갑 하나를 owner 로 넣으면 그 키를 훔친 사람이 감사인 정지를 3일 뒤에 풀어 버린다 (`test_Limit_SingleKeyOwnerUnpauses`). 배포하는 사람이 멀티시그를 넣어야 한다.
 - 긴급 정지도 발행사 쪽은 두 명이 있어야 걸 수 있어서 5단계보다 느려졌다. 급할 땐 감사인 혼자 거는 걸로 버틴다.
-- 서명자를 바꾸는 기능이 없다. 세 명 중 두 명이 키를 잃어버리면 발행사 기능이 전부 멈춘다. 서명자를 바꾸는 것도 멀티시그 승인으로 하게 하면 되는데 이번엔 작은 단계라 뺐다.
+- ~~서명자를 바꾸는 기능이 없다.~~ → 12-19 에 멀티시그 승인으로 바꾸게 했다. 다만 세 명 중 두 명이 키를 한꺼번에 잃어버리면 승인할 사람이 없어서 여전히 바꿀 수 없다.
+- 서명자 바꾸기도 두 명이면 된다. 대표와 준법감시인이 짜면 반대하는 리스크 담당을 자기 사람으로 바꿀 수 있다 (`test_Limit_TwoSignersCanKickOutThird`). 위의 "두 명이 짜면 무엇이든 된다" 와 같은 문제다.
 
 ## 시스템 아키텍처 & 라이프사이클 흐름
 
@@ -352,6 +360,15 @@ sequenceDiagram
 > **해결 방안**
 > 앞의 테스트는 6단계에서 고친 거라 05 에서 빼고 06 의 `test_Fix_MultisigUnpausesAfterAuditorStuck` 로 옮겼다. 생성자 테스트는 `expectRevert` 하나에 배포 하나씩 4개로 나눴다. 없는 제안 번호(`NO_PROPOSAL`)와 3일 뒤 아무나 풀 수 있는지도 테스트에 넣었다. 그 뒤 6단계 검사 스물세 군데(멀티시그 17, KRWS 6)를 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
 
+> **문제 상황 (6단계 추가, 12-19)**
+> 만료와 서명자 바꾸기를 넣고 검사를 하나씩 지워 봤더니, 실행 쪽 만료 검사의 `<=` 를 `<` 로 바꿔도, `SignerReplaced` 이벤트를 지워도 테스트가 다 통과했다. 그래서 "딱 7일째에 실행" 하는 경우를 넣었더니 이번엔 그 테스트가 `CALL_FAILED` 로 실패했다.
+>
+> **원인 분석**
+> 처음 테스트는 7일째에 승인만 해 보고 실행은 7일 1초에만 해 봐서 실행 쪽 경계를 아무도 확인하지 않았다. 이벤트도 확인하는 테스트가 없었다. `CALL_FAILED` 는 멀티시그 문제가 아니었다. 7일이 지나면 2단계 준비금 보고(하루 유효)가 오래돼서 KRWS 의 `issue` 가 `RESERVE_REPORT_OLD` 로 막힌 것이다.
+>
+> **해결 방안**
+> 같은 시각에 제안 두 개를 올리고, 하나는 딱 7일째에 실행되고 다른 하나는 1초 뒤에 `EXPIRED` 로 막히는 걸 한 테스트에서 확인했다. 7일째 실행 전에 감사인 보고를 다시 받게 했다. 서명자 바꾸기 테스트에는 `vm.expectEmit` 을 넣었다. 그 뒤 새로 넣은 검사 열다섯 군데(만료 검사 두 개와 각각의 `<=`, 올린 시각 저장, `ONLY_MULTISIG`, 바꾸기 입력 검사 세 개, 목록 바꾸기, `isSigner` 끄기와 켜기, 이벤트, 승인 세기, 실행 때 승인 수 확인)를 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
+
 ## 실행 가이드 (Quick Start)
 
 사전 조건: [Foundry](https://book.getfoundry.sh/getting-started/installation)
@@ -380,6 +397,7 @@ forge test -vv
 
 ## 업데이트 기록
 
+- **2026-12-19** 6단계 남은 것 두 개. 제안 7일 만료(`PROPOSAL_LIFETIME`), 멀티시그 승인으로 서명자 바꾸기(`replaceSigner`), 승인 수를 저장하지 않고 실행 때 세기(`approvalCount`), 처음 만든 버전 `NaiveReplaceMultiSig.sol`. 6단계 한계 `test_Limit_OldProposalStillExecutes` 는 고쳐서 `test_Fix_OldProposalCannotRun` 으로 바꿈. 06 테스트 18개 → 25개, 전체 테스트 76개.
 - **2026-12-13** 6단계. `KRWSMultiSig.sol`(3명 중 2명), KRWS 의 `AUDITOR_PAUSE_MAX`(정지 3일 뒤 발행사도 풀기)와 정지 중 태우기 막기, 처음 만든 버전 `NaiveMultiSig.sol`, 테스트 18개 추가. 5단계 `test_Limit_AuditorCanHaltForever` 는 고쳐서 06 으로 옮김. 전체 테스트 69개.
 - **2026-12-05** 5단계. 하루 발행 한도(`DAILY_ISSUE_LIMIT`, 상수)와 `pause`, `unpause`, 처음 만든 버전 `NaiveLimitKRWS.sol`, 테스트 10개 추가. 2단계 `test_Limit_AuditorCanLie` 를 하루 1억 원 기준으로 고침. 전체 테스트 52개.
 - **2026-12-05** 4단계. `freeze`, `unfreeze`, `destroyFrozenFunds` 와 `_update` 의 동결 검사, 처음 만든 버전 `NaiveFreezeKRWS.sol`, 테스트 12개 추가. 3단계에서 묶이던 KYC 취소 주소의 돈도 동결 후 정리할 수 있게 됨. 전체 테스트 42개.
@@ -400,14 +418,15 @@ krw-stablecoin-lab/
 │   ├── 03_Kyc.t.sol             # KYC 테스트 10개
 │   ├── 04_Freeze.t.sol          # 동결 테스트 12개
 │   ├── 05_LimitPause.t.sol      # 하루 한도, 긴급 정지 테스트 9개
-│   ├── 06_MultiSig.t.sol        # 멀티시그 테스트 18개
+│   ├── 06_MultiSig.t.sol        # 멀티시그 테스트 25개
 │   └── naive/
 │       ├── NaiveKRWS.sol        # 1단계 처음 만든 버전 (발행사가 남의 잔고를 지움)
 │       ├── NaiveReserveKRWS.sol # 2단계 처음 만든 버전 (발행사가 준비금을 직접 올림)
 │       ├── NaiveKycKRWS.sol     # 3단계 처음 만든 버전 (발행할 때만 KYC를 봄)
 │       ├── NaiveFreezeKRWS.sol  # 4단계 처음 만든 버전 (동결 안 된 지갑도 바로 지움)
 │       ├── NaiveLimitKRWS.sol   # 5단계 처음 만든 버전 (발행사가 한도를 바꿈)
-│       └── NaiveMultiSig.sol    # 6단계 처음 만든 버전 (한 명이 두 번 승인)
+│       ├── NaiveMultiSig.sol    # 6단계 처음 만든 버전 (한 명이 두 번 승인)
+│       └── NaiveReplaceMultiSig.sol # 6단계 서명자 바꾸기 처음 만든 버전 (나간 사람 승인이 남음)
 └── foundry.toml
 ```
 
