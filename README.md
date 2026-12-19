@@ -165,6 +165,24 @@ USDT, USDC 같은 실제 스테이블코인에는 범죄 자금을 받은 주소
 - ~~서명자를 바꾸는 기능이 없다.~~ → 12-19 에 멀티시그 승인으로 바꾸게 했다. 다만 세 명 중 두 명이 키를 한꺼번에 잃어버리면 승인할 사람이 없어서 여전히 바꿀 수 없다.
 - 서명자 바꾸기도 두 명이면 된다. 대표와 준법감시인이 짜면 반대하는 리스크 담당을 자기 사람으로 바꿀 수 있다 (`test_Limit_TwoSignersCanKickOutThird`). 위의 "두 명이 짜면 무엇이든 된다" 와 같은 문제다.
 
+## 프로젝트 핵심 요소 (7단계, 진행 중)
+
+지금까지는 테스트 코드로만 확인했다. 은행이나 감독기관 사람이 보는 건 코드가 아니라 화면이라서, 체인에 있는 숫자를 그대로 읽어서 보여 주는 화면을 만들었다. 지금은 내 컴퓨터(anvil)에서 돌아가고, 다음에 Sepolia 에 올린다.
+
+1. **지급준비 검증 화면**
+   - 감사인이 보고한 은행 잔고와 총 발행량을 나란히 보여 주고 담보율을 계산한다.
+   - "준비금 ≥ 총 발행량", "보고가 24시간 안", "긴급 정지 아님" 세 가지를 체크 표시로 보여 준다. 셋 다 맞아야 발행이 된다. 계산 순서는 `KRWS.issue()` 의 검사 순서를 그대로 따라 했다.
+   - 지금 더 찍을 수 있는 양은 준비금 여유와 오늘 남은 하루 한도 중 작은 쪽이다.
+   - 감사인 계정으로 접속하면 여기서 보고를 올린다.
+2. **멀티시그 승인 화면**
+   - 제안에 담긴 호출 데이터(`data`)를 풀어서 "발행: bob 에게 5,000,000원" 처럼 읽을 수 있게 보여 준다.
+   - 서명자마다 승인했는지, 만료까지 얼마나 남았는지, 실행됐는지를 보여 주고 서명자 계정이면 승인과 실행 버튼이 나온다.
+   - 발행, KYC, 동결, 동결 풀기, 태우기, 정지 풀기, 서명자 바꾸기를 제안으로 올릴 수 있다.
+3. **동결과 정지 화면**: 긴급 정지 상태와 발행사가 언제부터 풀 수 있는지, 보유자별 KYC, 동결, 잔고, 태우기까지 남은 시간.
+4. **내 지갑 화면**: 잔고, 보내기, 상환 신청. 동결된 주소로 보내면 컨트랙트가 돌려준 이유(`FROZEN`)를 그대로 보여 준다.
+
+로컬에서는 MetaMask 없이 anvil 테스트 계정(대표, 준법감시인, 리스크 담당, 감사인, alice, bob, mallory)을 골라서 접속한다. anvil 계정은 공개된 테스트 니모닉에서 나오는 거라 로컬에서만 쓴다. 배포 스크립트 `script/DeployLocal.s.sol` 이 컨트랙트 두 개를 올리고, 예시 데이터(준비금 5억, 발행 3건, mallory 동결, 승인 대기 제안 1개)를 넣고, 화면이 읽을 주소를 `frontend/.env.local` 에 적는다.
+
 ## 시스템 아키텍처 & 라이프사이클 흐름
 
 ```mermaid
@@ -369,6 +387,15 @@ sequenceDiagram
 > **해결 방안**
 > 같은 시각에 제안 두 개를 올리고, 하나는 딱 7일째에 실행되고 다른 하나는 1초 뒤에 `EXPIRED` 로 막히는 걸 한 테스트에서 확인했다. 7일째 실행 전에 감사인 보고를 다시 받게 했다. 서명자 바꾸기 테스트에는 `vm.expectEmit` 을 넣었다. 그 뒤 새로 넣은 검사 열다섯 군데(만료 검사 두 개와 각각의 `<=`, 올린 시각 저장, `ONLY_MULTISIG`, 바꾸기 입력 검사 세 개, 목록 바꾸기, `isSigner` 끄기와 켜기, 이벤트, 승인 세기, 실행 때 승인 수 확인)를 하나씩 지워서 매번 실패하는 테스트가 있는지 확인했다.
 
+> **문제 상황 (7단계)**
+> 화면에서 동결된 mallory 로 송금을 눌렀더니 "거래 실패" 만 나오고 왜 막혔는지가 안 나왔다.
+>
+> **원인 분석**
+> 로컬 테스트 계정은 거래를 anvil 에 바로 보낸다. 거래가 블록에 들어간 뒤 되돌아가서(`status: reverted`) 영수증에는 실패했다는 것만 있고 `FROZEN` 같은 이유는 없었다.
+>
+> **해결 방안**
+> 보내기 전에 `simulateContract` 로 한 번 돌려 보게 했다. 막히는 거래는 여기서 이유와 함께 멈추고 체인에는 나가지 않는다. 다시 눌러서 "보내기 막힘: FROZEN" 이 나오는 걸 확인했다.
+
 ## 실행 가이드 (Quick Start)
 
 사전 조건: [Foundry](https://book.getfoundry.sh/getting-started/installation)
@@ -378,6 +405,19 @@ git clone --recurse-submodules https://github.com/Andrewpark-hub/krw-stablecoin-
 cd krw-stablecoin-lab
 forge test -vv
 ```
+
+화면 (7단계, Node.js 필요). 터미널 두 개를 쓴다.
+
+```bash
+anvil
+```
+
+```bash
+forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
+cd frontend && npm install && npm run dev
+```
+
+브라우저에서 http://localhost:5173 을 열고 오른쪽 위에서 테스트 계정을 고른다. anvil 을 껐다 켜면 배포 스크립트부터 다시 돌린다.
 
 ## 로드맵
 
@@ -389,7 +429,7 @@ forge test -vv
 | 4 | 동결: 범죄 연루 주소 동결 ([stablecoin-freeze-zk-lab](https://github.com/Andrewpark-hub/stablecoin-freeze-zk-lab) 연결) | ✅ 2026-12-05 |
 | 5 | 하루 발행 한도와 긴급 정지 | ✅ 2026-12-05 |
 | 6 | 발행 승인을 여러 명 서명으로 (멀티시그) | ✅ 2026-12-13 |
-| 7 | 준비금과 발행량을 보여주는 웹 화면 | |
+| 7 | 준비금과 발행량을 보여주는 웹 화면 | 🚧 로컬 화면 완료 (12-19), Sepolia 남음 |
 | 8 | Spring + web3j 백엔드 연결 | |
 | 9 | 테스트넷 Uniswap에 KRWS/USDC 풀 만들어 환전 흉내 | |
 
@@ -397,6 +437,7 @@ forge test -vv
 
 ## 업데이트 기록
 
+- **2026-12-19** 7단계 시작. `frontend/`(Vite, React, wagmi) 화면 4개(지급준비 검증, 멀티시그 승인, 동결과 정지, 내 지갑), 로컬 배포 스크립트 `script/DeployLocal.s.sol`. anvil 에서 승인, 실행, 막힌 송금까지 눌러서 확인. Sepolia 배포는 아직.
 - **2026-12-19** 6단계 남은 것 두 개. 제안 7일 만료(`PROPOSAL_LIFETIME`), 멀티시그 승인으로 서명자 바꾸기(`replaceSigner`), 승인 수를 저장하지 않고 실행 때 세기(`approvalCount`), 처음 만든 버전 `NaiveReplaceMultiSig.sol`. 6단계 한계 `test_Limit_OldProposalStillExecutes` 는 고쳐서 `test_Fix_OldProposalCannotRun` 으로 바꿈. 06 테스트 18개 → 25개, 전체 테스트 76개.
 - **2026-12-13** 6단계. `KRWSMultiSig.sol`(3명 중 2명), KRWS 의 `AUDITOR_PAUSE_MAX`(정지 3일 뒤 발행사도 풀기)와 정지 중 태우기 막기, 처음 만든 버전 `NaiveMultiSig.sol`, 테스트 18개 추가. 5단계 `test_Limit_AuditorCanHaltForever` 는 고쳐서 06 으로 옮김. 전체 테스트 69개.
 - **2026-12-05** 5단계. 하루 발행 한도(`DAILY_ISSUE_LIMIT`, 상수)와 `pause`, `unpause`, 처음 만든 버전 `NaiveLimitKRWS.sol`, 테스트 10개 추가. 2단계 `test_Limit_AuditorCanLie` 를 하루 1억 원 기준으로 고침. 전체 테스트 52개.
@@ -427,6 +468,17 @@ krw-stablecoin-lab/
 │       ├── NaiveLimitKRWS.sol   # 5단계 처음 만든 버전 (발행사가 한도를 바꿈)
 │       ├── NaiveMultiSig.sol    # 6단계 처음 만든 버전 (한 명이 두 번 승인)
 │       └── NaiveReplaceMultiSig.sol # 6단계 서명자 바꾸기 처음 만든 버전 (나간 사람 승인이 남음)
+├── script/
+│   └── DeployLocal.s.sol        # anvil 에 배포하고 예시 데이터 넣기 (7단계)
+├── frontend/                    # 7단계 화면 (Vite + React + wagmi)
+│   └── src/
+│       ├── App.jsx              # 계정 연결, 탭, 거래 보내기
+│       ├── ReservePanel.jsx     # 지급준비 검증
+│       ├── MultisigPanel.jsx    # 멀티시그 제안, 승인, 실행
+│       ├── StatusPanel.jsx      # 동결과 정지
+│       ├── HolderPanel.jsx      # 내 지갑 (보내기, 상환)
+│       ├── contracts.js         # 화면에서 쓰는 ABI
+│       └── wagmi.js             # 네트워크와 테스트 계정
 └── foundry.toml
 ```
 

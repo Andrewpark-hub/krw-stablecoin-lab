@@ -25,3 +25,6 @@ dist/
 
 # 인텔리제이 설정
 .idea/
+
+# Claude 미리보기 설정
+.claude/
