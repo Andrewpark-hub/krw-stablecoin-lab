@@ -1,4 +1,6 @@
 import { parseAbi } from "viem";
+import { IS_LOCAL } from "./wagmi.js";
+import deployed from "./sepolia.json";
 
 // 화면에서 쓰는 함수만 적었다 (전체 ABI 는 forge build 하면 out/ 에 있음)
 export const krwsAbi = parseAbi([
@@ -50,5 +52,6 @@ export const multisigAbi = parseAbi([
   "function replaceSigner(address oldSigner, address newSigner)",
 ]);
 
-export const KRWS_ADDRESS = import.meta.env.VITE_KRWS_ADDRESS;
-export const MULTISIG_ADDRESS = import.meta.env.VITE_MULTISIG_ADDRESS;
+// 로컬은 배포 스크립트가 쓴 .env.local, Sepolia 는 script/DeploySepolia.s.sol 이 쓴 sepolia.json
+export const KRWS_ADDRESS = IS_LOCAL ? import.meta.env.VITE_KRWS_ADDRESS : deployed.krws;
+export const MULTISIG_ADDRESS = IS_LOCAL ? import.meta.env.VITE_MULTISIG_ADDRESS : deployed.multisig;
